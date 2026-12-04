@@ -1,28 +1,36 @@
-from dotenv import load_dotenv
-load_dotenv()
-
 import os
 import shutil
+import tempfile
 import time
 from datetime import datetime
-from typing import Any
+from typing import Any, Optional
 
-from fastapi import FastAPI, UploadFile, File, HTTPException, Depends
+from dotenv import load_dotenv
+from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import create_engine, Column, Integer, String, BigInteger, Date, Boolean, Numeric, DateTime
-from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import declarative_base, sessionmaker, Session
 from google import genai
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    Column,
+    Date,
+    DateTime,
+    Integer,
+    Numeric,
+    String,
+    create_engine,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Session, declarative_base, sessionmaker
 
-# Import your extraction and validation routines
-from batch_runner import parse_coi, validate_coi
-from Rules_Validation import validate_extraction
+from coi_parser import COIExtraction, parse_coi
 from expiration_alerts import process_expiration_alert
+from Rules_Validation import validate_extraction
+
+load_dotenv()
 
 # --- 1. Database Configuration ---
 DATABASE_URL = os.getenv("DATABASE_URL")
-engine = create_engine(DATABASE_URL)
-SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 
 
@@ -43,10 +51,18 @@ class CertificateRecord(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
-Base.metadata.create_all(bind=engine)
+engine = None
+SessionLocal = None
+if DATABASE_URL:
+    engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+    SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    Base.metadata.create_all(bind=engine)
 
 
 def get_db():
+    if SessionLocal is None:
+        yield None
+        return
     db = SessionLocal()
     try:
         yield db
@@ -54,7 +70,7 @@ def get_db():
         db.close()
 
 
-# --- 2. FastAPI Application ---
+# --- 2. FastAPI Application & Gemini Client ---
 app = FastAPI(title="CredenClear API", version="1.0.0")
 
 app.add_middleware(
@@ -65,14 +81,78 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-client = genai.Client()
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
+client: Optional[genai.Client] = (
+    genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
+)
 
-BUSINESS_RULES = {
-    "min_general_liability": 1_000_000,
-    "require_additional_insured": True
-}
+USE_MOCK_EXTRACTION = os.getenv("USE_MOCK_EXTRACTION", "true").strip().lower() in (
+    "true",
+    "1",
+    "yes",
+)
 
-USE_MOCK_EXTRACTION = os.getenv("USE_MOCK_EXTRACTION", "true").lower() == "true"
+
+def _format_currency(amount: Optional[int]) -> Optional[str]:
+    if amount is None:
+        return None
+    return f"${amount:,}"
+
+
+def _coi_to_extracted_data(parsed: COIExtraction) -> dict[str, Any]:
+    gl_limit_str = (
+        parsed.general_liability.limit_summary
+        if parsed.general_liability and parsed.general_liability.limit_summary
+        else _format_currency(parsed.general_liability_limit)
+    )
+    gl_exp = (
+        parsed.general_liability.expiration_date
+        if parsed.general_liability and parsed.general_liability.expiration_date
+        else parsed.gl_expiration_date
+    )
+
+    al_data = None
+    if parsed.automobile_liability:
+        al_data = {
+            "policy_number": parsed.automobile_liability.policy_number,
+            "expiration_date": parsed.automobile_liability.expiration_date,
+            "any_auto": True,
+            "combined_single_limit": parsed.automobile_liability.limit_summary,
+        }
+
+    cargo_data = None
+    if parsed.motor_truck_cargo:
+        cargo_data = {
+            "policy_number": parsed.motor_truck_cargo.policy_number,
+            "expiration_date": parsed.motor_truck_cargo.expiration_date,
+            "cargo_limit": parsed.motor_truck_cargo.limit_summary,
+            "status": "ACTIVE",
+        }
+
+    return {
+        "producer_name": parsed.producer_name,
+        "producer_email": None,
+        "insured_name": parsed.insured_name,
+        "insured_email": None,
+        "policies": {
+            "general_liability": {
+                "policy_number": (
+                    parsed.general_liability.policy_number
+                    if parsed.general_liability
+                    else None
+                ),
+                "expiration_date": gl_exp,
+                "addl_insr": parsed.is_additional_insured_checked,
+                "subr_wvd": parsed.is_subrogation_waived,
+                "limits": {
+                    "each_occurrence": gl_limit_str,
+                },
+            },
+            "automobile_liability": al_data,
+            "motor_truck_cargo": cargo_data,
+        },
+        "certificate_holder": None,
+    }
 
 
 def _mock_extract_payload(filename: str) -> dict[str, Any]:
@@ -119,67 +199,55 @@ def _mock_extract_payload(filename: str) -> dict[str, Any]:
     }
 
 
-@app.post("/api/v1/certificates/upload")
-@app.post("/api/upload")
-async def upload_certificate(
-    file: UploadFile = File(...),
-    db: Session = Depends(get_db)
-):
-    if not file.filename.endswith(".pdf"):
-        raise HTTPException(status_code=400, detail="Only PDF files are supported.")
+def _save_certificate_record(
+    db: Optional[Session],
+    filename: str,
+    extracted_data: dict[str, Any],
+    confidence: Optional[float],
+    validation_result: dict[str, Any],
+    parsed: Optional[COIExtraction] = None,
+) -> Optional[int]:
+    if db is None:
+        return None
 
-    temp_path = f"temp_{file.filename}"
-    try:
-        # Save file to disk temporarily
-        with open(temp_path, "wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
+    gl_info = (extracted_data.get("policies") or {}).get("general_liability") or {}
+    gl_exp_str = gl_info.get("expiration_date")
+    exp_date = None
+    if gl_exp_str:
+        try:
+            exp_date = datetime.strptime(gl_exp_str, "%Y-%m-%d").date()
+        except ValueError:
+            exp_date = None
 
-        # 1. Run AI Extraction
-        extracted = parse_coi(client, temp_path)
+    violations = validation_result.get("violations") or []
+    passed = validation_result.get("passed", len(violations) == 0)
+    status_label = "COMPLIANT" if passed else "NON_COMPLIANT"
 
-        # 2. Run Policy Validation
-        verdict = validate_coi(extracted, BUSINESS_RULES)
-
-        # 3. Save Record to Database
-        exp_date = (
-            datetime.strptime(extracted.gl_expiration_date, "%Y-%m-%d").date()
-            if extracted.gl_expiration_date
-            else None
-        )
-
-        record = CertificateRecord(
-            file_name=file.filename,
-            producer_name=extracted.producer_name,
-            insured_name=extracted.insured_name,
-            gl_limit=extracted.general_liability_limit,
-            gl_expiration_date=exp_date,
-            has_additional_insured=extracted.is_additional_insured_checked,
-            has_subrogation_waived=extracted.is_subrogation_waived,
-            compliance_status=verdict["status"],
-            violations=verdict["violations"],
-            confidence_score=extracted.confidence_score
-        )
-        db.add(record)
-        db.commit()
-        db.refresh(record)
-
-        return {
-            "status": "success",
-            "record_id": record.id,
-            "insured_name": record.insured_name,
-            "verdict": verdict["status"],
-            "violations": verdict["violations"]
-        }
-
-    except Exception as err:
-        raise HTTPException(status_code=500, detail=str(err))
-    finally:
-        if os.path.exists(temp_path):
-            os.remove(temp_path)
+    record = CertificateRecord(
+        file_name=filename,
+        producer_name=extracted_data.get("producer_name"),
+        insured_name=extracted_data.get("insured_name"),
+        gl_limit=parsed.general_liability_limit if parsed else None,
+        gl_expiration_date=exp_date,
+        has_additional_insured=bool(gl_info.get("addl_insr")),
+        has_subrogation_waived=bool(gl_info.get("subr_wvd")),
+        compliance_status=status_label,
+        violations=violations,
+        confidence_score=confidence,
+    )
+    db.add(record)
+    db.commit()
+    db.refresh(record)
+    return record.id
 
 
 @app.post("/v1/extract")
-async def extract_coi(file: UploadFile = File(...)) -> dict[str, Any]:
+@app.post("/api/v1/certificates/upload")
+@app.post("/api/upload")
+async def extract_coi(
+    file: UploadFile = File(...),
+    db: Optional[Session] = Depends(get_db),
+) -> dict[str, Any]:
     start_time = time.perf_counter()
 
     if not file.filename or not file.filename.lower().endswith(".pdf"):
@@ -189,22 +257,73 @@ async def extract_coi(file: UploadFile = File(...)) -> dict[str, Any]:
     if not content:
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
 
+    parsed_obj: Optional[COIExtraction] = None
+
     if USE_MOCK_EXTRACTION:
         payload = _mock_extract_payload(file.filename)
+        doc_type = payload.get("document_type", "ACORD_25")
+        conf_score = payload.get("confidence_score", 0.95)
     else:
-        # TODO: Wire in Google Cloud Document AI once billing is active
-        raise HTTPException(
-            status_code=503,
-            detail="Document AI extraction is not active yet. Set USE_MOCK_EXTRACTION=true to test.",
+        if client is None:
+            raise HTTPException(
+                status_code=500,
+                detail="GEMINI_API_KEY is not configured on the server.",
+            )
+
+        tmp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tmp:
+                tmp.write(content)
+                tmp_path = tmp.name
+
+            parsed_obj = parse_coi(client, tmp_path)
+        except Exception as err:
+            raise HTTPException(status_code=500, detail=f"Extraction failed: {err}")
+        finally:
+            if tmp_path and os.path.exists(tmp_path):
+                os.remove(tmp_path)
+
+        extracted_data = _coi_to_extracted_data(parsed_obj)
+        conf_score = round(float(parsed_obj.confidence_score), 3)
+        doc_type = (
+            "ACORD_25_WITH_CARGO"
+            if parsed_obj.motor_truck_cargo
+            else "ACORD_25"
         )
+        payload = {
+            "status": "success",
+            "source_file": file.filename,
+            "latency_ms": 0,
+            "confidence_score": conf_score,
+            "document_type": doc_type,
+            "extracted_data": extracted_data,
+        }
 
     payload["latency_ms"] = round((time.perf_counter() - start_time) * 1000)
     payload["validation"] = validate_extraction(payload)
     payload["alert_status"] = process_expiration_alert(payload)
+
+    try:
+        record_id = _save_certificate_record(
+            db=db,
+            filename=file.filename,
+            extracted_data=payload["extracted_data"],
+            confidence=conf_score,
+            validation_result=payload["validation"],
+            parsed=parsed_obj,
+        )
+        if record_id is not None:
+            payload["record_id"] = record_id
+    except Exception:
+        if db is not None:
+            db.rollback()
+
     return payload
 
 
 @app.get("/api/v1/certificates")
-def list_certificates(db: Session = Depends(get_db)):
+def list_certificates(db: Optional[Session] = Depends(get_db)):
     """Returns all processed certificates for the web dashboard."""
+    if db is None:
+        return []
     return db.query(CertificateRecord).order_by(CertificateRecord.created_at.desc()).all()
