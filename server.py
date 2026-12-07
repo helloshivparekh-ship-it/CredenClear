@@ -1,5 +1,4 @@
 import os
-import shutil
 import tempfile
 import time
 from datetime import datetime
@@ -100,58 +99,75 @@ def _format_currency(amount: Optional[int]) -> Optional[str]:
 
 
 def _coi_to_extracted_data(parsed: COIExtraction) -> dict[str, Any]:
+    gl = parsed.general_liability
+    al = parsed.automobile_liability
+    cargo = parsed.motor_truck_cargo
+
     gl_limit_str = (
-        parsed.general_liability.limit_summary
-        if parsed.general_liability and parsed.general_liability.limit_summary
-        else _format_currency(parsed.general_liability_limit)
+        gl.limit_summary
+        if gl and gl.limit_summary
+        else (gl.each_occurrence if gl and gl.each_occurrence else _format_currency(parsed.general_liability_limit))
     )
     gl_exp = (
-        parsed.general_liability.expiration_date
-        if parsed.general_liability and parsed.general_liability.expiration_date
+        gl.expiration_date
+        if gl and gl.expiration_date
         else parsed.gl_expiration_date
     )
 
+    gl_limits: dict[str, Any] = {}
+    if gl_limit_str:
+        gl_limits["each_occurrence"] = gl_limit_str
+    if gl and gl.general_aggregate:
+        gl_limits["general_aggregate"] = gl.general_aggregate
+    if gl and gl.damage_to_rented_premises:
+        gl_limits["damage_to_rented_premises"] = gl.damage_to_rented_premises
+
     al_data = None
-    if parsed.automobile_liability:
+    if al:
+        al_csl = (
+            al.combined_single_limit
+            or al.limit_summary
+            or al.each_occurrence
+        )
         al_data = {
-            "policy_number": parsed.automobile_liability.policy_number,
-            "expiration_date": parsed.automobile_liability.expiration_date,
-            "any_auto": True,
-            "combined_single_limit": parsed.automobile_liability.limit_summary,
+            "policy_number": al.policy_number,
+            "effective_date": al.effective_date,
+            "expiration_date": al.expiration_date,
+            "any_auto": bool(al.any_auto),
+            "combined_single_limit": al_csl,
         }
 
     cargo_data = None
-    if parsed.motor_truck_cargo:
+    if cargo:
+        cargo_limit = cargo.limit_summary or cargo.each_occurrence
         cargo_data = {
-            "policy_number": parsed.motor_truck_cargo.policy_number,
-            "expiration_date": parsed.motor_truck_cargo.expiration_date,
-            "cargo_limit": parsed.motor_truck_cargo.limit_summary,
+            "policy_number": cargo.policy_number,
+            "effective_date": cargo.effective_date,
+            "expiration_date": cargo.expiration_date,
+            "cargo_limit": cargo_limit,
+            "deductible": cargo.deductible,
             "status": "ACTIVE",
         }
 
     return {
         "producer_name": parsed.producer_name,
-        "producer_email": None,
+        "producer_email": parsed.producer_email,
         "insured_name": parsed.insured_name,
-        "insured_email": None,
+        "insured_email": parsed.insured_email,
         "policies": {
             "general_liability": {
-                "policy_number": (
-                    parsed.general_liability.policy_number
-                    if parsed.general_liability
-                    else None
-                ),
+                "policy_number": gl.policy_number if gl else None,
+                "effective_date": gl.effective_date if gl else None,
                 "expiration_date": gl_exp,
-                "addl_insr": parsed.is_additional_insured_checked,
-                "subr_wvd": parsed.is_subrogation_waived,
-                "limits": {
-                    "each_occurrence": gl_limit_str,
-                },
+                "addl_insr": bool(parsed.is_additional_insured_checked or (gl and gl.addl_insr)),
+                "subr_wvd": bool(parsed.is_subrogation_waived or (gl and gl.subr_wvd)),
+                "limits": gl_limits,
             },
             "automobile_liability": al_data,
             "motor_truck_cargo": cargo_data,
         },
-        "certificate_holder": None,
+        "certificate_holder": parsed.certificate_holder,
+        "description_of_operations": parsed.description_of_operations,
     }
 
 
@@ -241,6 +257,15 @@ def _save_certificate_record(
     return record.id
 
 
+@app.get("/")
+def root():
+    return {
+        "service": "CredenClear API",
+        "status": "ok",
+        "use_mock_extraction": USE_MOCK_EXTRACTION,
+    }
+
+
 @app.post("/v1/extract")
 @app.post("/api/v1/certificates/upload")
 @app.post("/api/upload")
@@ -261,7 +286,6 @@ async def extract_coi(
 
     if USE_MOCK_EXTRACTION:
         payload = _mock_extract_payload(file.filename)
-        doc_type = payload.get("document_type", "ACORD_25")
         conf_score = payload.get("confidence_score", 0.95)
     else:
         if client is None:
