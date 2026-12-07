@@ -1,5 +1,5 @@
-fastapi
-uvicorn
+fastapi>=0.115.0,<0.116.0
+uvicorn[standard]>=0.30.0
 python-multipart
 google-genai
 supabase
@@ -7,3 +7,5 @@ python-dotenv
 sqlalchemy
 psycopg2-binary
 pymupdf
+opentelemetry-api>=1.27.0
+opentelemetry-sdk>=1.27.0
