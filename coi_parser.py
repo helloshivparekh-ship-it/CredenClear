@@ -75,16 +75,12 @@ EXTRACTION_PROMPT = """
 You are an insurance certificate (ACORD 25 / COI) data extraction engine.
 Extract structured data accurately from the attached PDF document.
 
-Rules for high accuracy:
-1. Read the PRODUCER box (top-left) for `producer_name` and `producer_email`.
-2. Read the INSURED box (mid-left) for `insured_name` (include DBA if present) and `insured_email`.
-3. Read the CERTIFICATE HOLDER box (bottom-left, above CANCELLATION) for `certificate_holder`. Include the organization name, attention/department, address, and email if printed. Do NOT leave `certificate_holder` null if text is present in that box.
-4. For each coverage section (`general_liability`, `automobile_liability`, `motor_truck_cargo`):
-   - Extract `policy_number`, `effective_date` (YYYY-MM-DD), and `expiration_date` (YYYY-MM-DD) ONLY when printed on that coverage row.
-   - Extract dollar limits (`$...`) ONLY when actual dollar amounts are written in the limits/deductible columns or policy summary. If a box is blank or only contains general instructions/notes, set that limit field to null rather than guessing.
-   - Set `limit_summary` to the clearest dollar limit string on that coverage (for example `"$1,000,000"` or `"$1,000,000 / $2,000,000"`), or null if no dollar limit is shown.
-   - Also set top-level `general_liability_limit` as a plain integer (such as `1000000`) when a GL dollar limit is present, and `gl_expiration_date` in `YYYY-MM-DD` format when present.
-5. If a PDF has multiple pages (such as a sample certificate plus instructions or reference pages), focus primarily on the primary certificate form and do not invent missing policy numbers or limits from notes.
+Rules:
+1. Read PRODUCER (top-left) for `producer_name` and `producer_email`.
+2. Read INSURED (mid-left) for `insured_name` (including DBA if present) and `insured_email`.
+3. Read CERTIFICATE HOLDER (bottom-left, above CANCELLATION) for `certificate_holder` (name, attention/contact, street address, city/state/zip, email).
+4. For `general_liability`, `automobile_liability`, and `motor_truck_cargo`, extract policy numbers, dates (YYYY-MM-DD), and dollar limits ONLY when explicitly written on the form. Leave blank or note-only fields as null.
+5. Set `general_liability_limit` to the integer dollar amount when present, and `gl_expiration_date` to YYYY-MM-DD when present.
 6. Return valid JSON matching the schema.
 """
 
@@ -112,13 +108,11 @@ def parse_coi(
     primary_model: Optional[str] = None,
     fallback_model: Optional[str] = None,
 ) -> COIExtraction:
-    """Upload a COI PDF to Gemini and return a validated `COIExtraction` object."""
     models_to_try: list[str] = []
     for candidate in [
         primary_model or os.getenv("GEMINI_MODEL"),
         fallback_model or os.getenv("GEMINI_FALLBACK_MODEL"),
-        "gemini-2.5-flash",
-        "gemini-2.5-flash-lite",
+        "gemini-3.5-flash-lite",
     ]:
         if candidate and candidate not in models_to_try:
             models_to_try.append(candidate)
@@ -170,8 +164,6 @@ def parse_coi(
                     if _is_transient_503(err) and attempt < 2:
                         time.sleep(1.5 * (attempt + 1))
                         continue
-                    if _is_transient_503(err):
-                        break
                     raise
                 except Exception as err:
                     last_error = err
