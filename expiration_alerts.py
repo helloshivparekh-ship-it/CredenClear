@@ -21,17 +21,30 @@ def find_expiring_policies(
     warning_days: int = 30,
 ) -> list[dict[str, Any]]:
     """Return all policies that are expired or expiring within `warning_days`."""
-    policies = extracted_payload.get("extracted_data", {}).get("policies", {})
+    if not isinstance(extracted_payload, dict):
+        return []
+
+    extracted_data = extracted_payload.get("extracted_data")
+    if not isinstance(extracted_data, dict):
+        return []
+
+    policies = extracted_data.get("policies")
+    if not isinstance(policies, dict):
+        return []
+
     today = date.today()
     alerts: list[dict[str, Any]] = []
 
     for policy_type, details in policies.items():
+        if not isinstance(details, dict):
+            continue
+
         exp_str = details.get("expiration_date")
-        if not exp_str:
+        if not exp_str or not isinstance(exp_str, str):
             continue
 
         try:
-            exp_date = datetime.strptime(exp_str, "%Y-%m-%d").date()
+            exp_date = datetime.strptime(exp_str.strip(), "%Y-%m-%d").date()
         except ValueError:
             continue
 
@@ -39,8 +52,8 @@ def find_expiring_policies(
         if days_left <= warning_days:
             alerts.append(
                 {
-                    "policy_type": policy_type.replace("_", " ").title(),
-                    "policy_number": details.get("policy_number", "N/A"),
+                    "policy_type": str(policy_type).replace("_", " ").title(),
+                    "policy_number": details.get("policy_number") or "N/A",
                     "expiration_date": exp_str,
                     "days_remaining": days_left,
                     "status": "EXPIRED" if days_left < 0 else "EXPIRING_SOON",
@@ -50,7 +63,9 @@ def find_expiring_policies(
     return alerts
 
 
-def lookup_contact_email_online(company_name: str, website_url: str | None = None) -> dict[str, Any]:
+def lookup_contact_email_online(
+    company_name: str, website_url: str | None = None
+) -> dict[str, Any]:
     """
     Fallback contact lookup when COI has no producer/insured email.
     If `website_url` is provided, scrapes public contact emails from the page.
@@ -62,8 +77,11 @@ def lookup_contact_email_online(company_name: str, website_url: str | None = Non
             with urlopen(req, timeout=5) as resp:
                 html = resp.read().decode("utf-8", errors="ignore")
             matches = sorted(set(EMAIL_REGEX.findall(html)))
-            # Filter out common non-contact image/asset false positives
-            valid = [m for m in matches if not m.lower().endswith((".png", ".jpg", ".svg", ".webp"))]
+            valid = [
+                m
+                for m in matches
+                if not m.lower().endswith((".png", ".jpg", ".svg", ".webp"))
+            ]
             if valid:
                 return {
                     "email": valid[0],
@@ -73,8 +91,8 @@ def lookup_contact_email_online(company_name: str, website_url: str | None = Non
         except Exception as err:
             return {"email": None, "source": "website_scrape_failed", "error": str(err)}
 
-    # Fallback: generate a clean domain guess for manual review or enrichment API
-    slug = re.sub(r"[^a-z0-9]", "", company_name.lower().split(" ")[0])
+    parts = [p for p in company_name.lower().split(" ") if p]
+    slug = re.sub(r"[^a-z0-9]", "", parts[0]) if parts else ""
     return {
         "email": None,
         "source": "lookup_required",
@@ -83,9 +101,17 @@ def lookup_contact_email_online(company_name: str, website_url: str | None = Non
     }
 
 
-def resolve_recipient_email(extracted_payload: dict[str, Any], website_url: str | None = None) -> dict[str, Any]:
+def resolve_recipient_email(
+    extracted_payload: dict[str, Any], website_url: str | None = None
+) -> dict[str, Any]:
     """Pick producer_email -> insured_email -> online lookup fallback."""
-    data = extracted_payload.get("extracted_data", {})
+    data = (
+        extracted_payload.get("extracted_data")
+        if isinstance(extracted_payload, dict)
+        else None
+    )
+    if not isinstance(data, dict):
+        return {"email": None, "source": "missing_company_name"}
 
     if data.get("producer_email"):
         return {"email": data["producer_email"], "source": "coi_producer_email"}
@@ -106,13 +132,17 @@ def build_alert_email(
 ) -> dict[str, str]:
     """Build subject and plain-text body for a COI renewal request."""
     lines = [
-        f"Hello,",
+        "Hello,",
         "",
         f"Our compliance system flagged the following insurance policies for {insured_name} that require renewal:",
         "",
     ]
     for p in expiring_policies:
-        tag = "EXPIRED" if p["days_remaining"] < 0 else f"Expires in {p['days_remaining']} days"
+        tag = (
+            "EXPIRED"
+            if p["days_remaining"] < 0
+            else f"Expires in {p['days_remaining']} days"
+        )
         lines.append(
             f"- {p['policy_type']} (Policy #{p['policy_number']}): {p['expiration_date']} [{tag}]"
         )
@@ -144,7 +174,16 @@ def process_expiration_alert(
     if not expiring:
         return {"alert_needed": False, "expiring_policies": []}
 
-    insured_name = extracted_payload.get("extracted_data", {}).get("insured_name", "Unknown Insured")
+    extracted_data = (
+        extracted_payload.get("extracted_data")
+        if isinstance(extracted_payload, dict)
+        else None
+    )
+    insured_name = (
+        extracted_data.get("insured_name")
+        if isinstance(extracted_data, dict) and extracted_data.get("insured_name")
+        else "Unknown Insured"
+    )
     contact = resolve_recipient_email(extracted_payload, website_url=website_url)
 
     if not contact.get("email"):
@@ -201,6 +240,7 @@ if __name__ == "__main__":
                     "policy_number": "GL-9982341-26",
                     "expiration_date": "2026-12-05",
                 },
+                "automobile_liability": None,
                 "motor_truck_cargo": {
                     "policy_number": "MTC-8832104-26",
                     "expiration_date": "2026-11-01",
