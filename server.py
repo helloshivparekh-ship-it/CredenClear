@@ -1,3 +1,4 @@
+import logging
 import os
 import tempfile
 import time
@@ -15,7 +16,6 @@ from sqlalchemy import (
     Date,
     DateTime,
     Integer,
-    Numeric,
     String,
     create_engine,
 )
@@ -27,6 +27,7 @@ from expiration_alerts import process_expiration_alert
 from Rules_Validation import validate_extraction
 
 load_dotenv()
+logger = logging.getLogger("credenclear.server")
 
 # --- 1. Database Configuration ---
 DATABASE_URL = os.getenv("DATABASE_URL")
@@ -45,8 +46,8 @@ class CertificateRecord(Base):
     has_additional_insured = Column(Boolean, default=False)
     has_subrogation_waived = Column(Boolean, default=False)
     compliance_status = Column(String(50), nullable=False)
-    violations = Column(JSONB, default=[])
-    confidence_score = Column(Numeric(3, 2))
+    violations = Column(JSONB, default=list)
+    confidence_score = Column(String(32))
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
@@ -85,7 +86,7 @@ client: Optional[genai.Client] = (
     genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
 )
 
-USE_MOCK_EXTRACTION = os.getenv("USE_MOCK_EXTRACTION", "true").strip().lower() in (
+USE_MOCK_EXTRACTION = os.getenv("USE_MOCK_EXTRACTION", "false").strip().lower() in (
     "true",
     "1",
     "yes",
@@ -106,7 +107,11 @@ def _coi_to_extracted_data(parsed: COIExtraction) -> dict[str, Any]:
     gl_limit_str = (
         gl.limit_summary
         if gl and gl.limit_summary
-        else (gl.each_occurrence if gl and gl.each_occurrence else _format_currency(parsed.general_liability_limit))
+        else (
+            gl.each_occurrence
+            if gl and gl.each_occurrence
+            else _format_currency(parsed.general_liability_limit)
+        )
     )
     gl_exp = (
         gl.expiration_date
@@ -235,6 +240,10 @@ def _save_certificate_record(
         except ValueError:
             exp_date = None
 
+    gl_limit_val = parsed.general_liability_limit if parsed else None
+    if gl_limit_val is None and USE_MOCK_EXTRACTION:
+        gl_limit_val = 1000000
+
     violations = validation_result.get("violations") or []
     passed = validation_result.get("passed", len(violations) == 0)
     status_label = "COMPLIANT" if passed else "NON_COMPLIANT"
@@ -243,13 +252,13 @@ def _save_certificate_record(
         file_name=filename,
         producer_name=extracted_data.get("producer_name"),
         insured_name=extracted_data.get("insured_name"),
-        gl_limit=parsed.general_liability_limit if parsed else None,
+        gl_limit=gl_limit_val,
         gl_expiration_date=exp_date,
         has_additional_insured=bool(gl_info.get("addl_insr")),
         has_subrogation_waived=bool(gl_info.get("subr_wvd")),
         compliance_status=status_label,
         violations=violations,
-        confidence_score=confidence,
+        confidence_score=str(confidence) if confidence is not None else None,
     )
     db.add(record)
     db.commit()
@@ -266,6 +275,7 @@ def root():
     }
 
 
+@app.post("/api/extract")
 @app.post("/v1/extract")
 @app.post("/api/v1/certificates/upload")
 @app.post("/api/upload")
@@ -338,7 +348,8 @@ async def extract_coi(
         )
         if record_id is not None:
             payload["record_id"] = record_id
-    except Exception:
+    except Exception as db_err:
+        logger.warning("Failed to save certificate record: %s", db_err)
         if db is not None:
             db.rollback()
 
