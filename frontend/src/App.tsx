@@ -116,6 +116,15 @@ function formatAlertText(alertStatus: unknown): string | null {
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<TabKey>("audit");
+  const [theme, setTheme] = useState<"light" | "dark">(() => {
+    try {
+      const saved = localStorage.getItem("credenclear-theme");
+      return saved === "dark" ? "dark" : "light";
+    } catch {
+      return "light";
+    }
+  });
+
   const [apiState, setApiState] = useState<"checking" | "online" | "offline">("checking");
   const [apiLabel, setApiLabel] = useState("Connecting...");
 
@@ -131,6 +140,15 @@ export default function App() {
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const activeBlobUrlRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+    try {
+      localStorage.setItem("credenclear-theme", theme);
+    } catch {
+      // Ignore storage restrictions
+    }
+  }, [theme]);
 
   const checkHealth = useCallback(async () => {
     setApiState("checking");
@@ -164,8 +182,8 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    checkHealth();
-    loadHistory();
+    void checkHealth();
+    void loadHistory();
     return () => {
       if (activeBlobUrlRef.current) {
         URL.revokeObjectURL(activeBlobUrlRef.current);
@@ -246,7 +264,6 @@ export default function App() {
     URL.revokeObjectURL(url);
   };
 
-  // KPI metrics derived from database history (or current result if DB empty)
   const totalAudited = history.length || (result ? 1 : 0);
   const compliantCount =
     history.length > 0
@@ -265,7 +282,6 @@ export default function App() {
     return !Number.isNaN(score) && score > 0 && score < 0.85;
   }).length;
 
-  // Extracted fields
   const extracted = result?.extracted_data;
   const policies = extracted?.policies;
   const gl = policies?.general_liability;
@@ -319,7 +335,6 @@ export default function App() {
 
   return (
     <div>
-      {/* Top Navbar */}
       <header className="navbar">
         <div className="navbar-inner">
           <div className="brand-group">
@@ -361,6 +376,37 @@ export default function App() {
           </nav>
 
           <div className="nav-actions">
+            <button
+              type="button"
+              className="theme-toggle"
+              onClick={() => setTheme((prev) => (prev === "light" ? "dark" : "light"))}
+              aria-label={`Switch to ${theme === "light" ? "dark" : "light"} theme`}
+            >
+              {theme === "light" ? (
+                <>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+                  </svg>
+                  Dark
+                </>
+              ) : (
+                <>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <circle cx="12" cy="12" r="5" />
+                    <line x1="12" y1="1" x2="12" y2="3" />
+                    <line x1="12" y1="21" x2="12" y2="23" />
+                    <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" />
+                    <line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
+                    <line x1="1" y1="12" x2="3" y2="12" />
+                    <line x1="21" y1="12" x2="23" y2="12" />
+                    <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" />
+                    <line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
+                  </svg>
+                  Light
+                </>
+              )}
+            </button>
+
             <span className={`api-pill ${apiState}`}>
               <span className="dot" />
               {apiLabel}
@@ -370,7 +416,6 @@ export default function App() {
       </header>
 
       <main className="main-wrap">
-        {/* Page Title + Actions */}
         <div className="page-header">
           <div>
             <h1 className="page-title">Certificate of Insurance (COI) Compliance</h1>
@@ -414,7 +459,6 @@ export default function App() {
           </div>
         </div>
 
-        {/* KPI Strip */}
         <section className="kpi-grid">
           <div className="kpi-card">
             <div className="kpi-label">Total Audited</div>
@@ -438,7 +482,6 @@ export default function App() {
           </div>
         </section>
 
-        {/* Verdict Bar */}
         <section className={verdictClass} aria-live="polite">
           <div className="verdict-left">
             <span className="verdict-badge">{verdictBadgeText}</span>
@@ -455,11 +498,9 @@ export default function App() {
           )}
         </section>
 
-        {/* TAB 1: COI AUDIT WORKSPACE */}
         {activeTab === "audit" && (
           <>
             <section className="workspace">
-              {/* Left Column: Dropzone + PDF Viewer */}
               <div className="panel">
                 <div className="panel-head">
                   <h2 className="panel-title">Source Certificate Document</h2>
@@ -501,7 +542,6 @@ export default function App() {
                 )}
               </div>
 
-              {/* Right Column: Extracted Data + Rules */}
               <div className="stack-col">
                 <div className="panel">
                   <div className="panel-head">
@@ -587,7 +627,6 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Rules Evaluation Card */}
                 <div className="panel">
                   <div className="panel-head">
                     <h2 className="panel-title">Compliance Rules &amp; Expiration Checks</h2>
@@ -604,7 +643,8 @@ export default function App() {
                       </div>
                     )}
 
-                    {result && violations.length > 0 &&
+                    {result &&
+                      violations.length > 0 &&
                       violations.map((v, idx) => (
                         <div className="rule-row fail" key={idx}>
                           <span className="rule-status">FAIL</span>
@@ -612,7 +652,8 @@ export default function App() {
                         </div>
                       ))}
 
-                    {result && rules.length > 0 &&
+                    {result &&
+                      rules.length > 0 &&
                       rules.map((r, idx) => {
                         const ok = Boolean(r.passed ?? r.ok);
                         return (
@@ -638,7 +679,6 @@ export default function App() {
               </div>
             </section>
 
-            {/* Raw JSON Drawer */}
             <details className="json-details">
               <summary>Inspect Raw API JSON Response</summary>
               <pre className="json-pre">
@@ -648,7 +688,6 @@ export default function App() {
           </>
         )}
 
-        {/* TAB 2: COMPLIANCE STANDARDS */}
         {activeTab === "rules" && (
           <section className="panel">
             <div className="panel-head">
@@ -686,7 +725,6 @@ export default function App() {
           </section>
         )}
 
-        {/* TAB 3: AUDIT LOG */}
         {activeTab === "history" && (
           <section className="panel">
             <div className="panel-head">
@@ -710,7 +748,7 @@ export default function App() {
                 <tbody>
                   {history.length === 0 ? (
                     <tr>
-                      <td colSpan={8} style={{ color: "#64748b" }}>
+                      <td colSpan={8} style={{ color: "var(--text-muted)" }}>
                         No certificate records saved in database yet.
                       </td>
                     </tr>
