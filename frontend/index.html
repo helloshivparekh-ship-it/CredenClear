@@ -3,14 +3,17 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CredenClear — COI Compliance Demo</title>
+  <title>CredenClear — Carrier COI Compliance &amp; Verification</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <span class="brand-name">CredenClear</span>
-      <span class="brand-tag">COI Compliance</span>
+      <div class="brand-title-row">
+        <span class="brand-name">CredenClear</span>
+        <span class="brand-badge">ACORD 25</span>
+      </div>
+      <p class="brand-subtitle">Freight Carrier Insurance Extraction &amp; Dispatch Rules</p>
     </div>
 
     <div class="demo-controls">
@@ -24,30 +27,35 @@
         Sample: West Monroe
       </button>
 
-      <span id="backend-status" class="status-pill">Ready</span>
+      <button type="button" id="refresh-history-btn" class="ghost-btn">
+        Refresh History
+      </button>
+
+      <span id="backend-status" class="status-pill">Connecting...</span>
     </div>
   </header>
 
   <main class="container">
     <section id="verdict-banner" class="verdict-banner verdict-neutral" aria-live="polite">
       <div class="verdict-main">
-        <span id="verdict-badge" class="badge">WAITING FOR COI</span>
+        <span id="verdict-badge" class="badge">READY</span>
         <p id="verdict-summary" class="verdict-summary">
-          Upload a Certificate of Insurance PDF or click a sample button to extract fields and check compliance.
+          Upload a carrier Certificate of Insurance PDF or click a sample certificate to run extraction and compliance checks.
         </p>
       </div>
+      <div id="verdict-meta" class="verdict-meta"></div>
     </section>
 
     <section class="workspace-grid">
       <div class="card preview-card">
         <div class="card-header">
-          <h2>Source Certificate</h2>
+          <h2>Certificate Preview</h2>
           <span id="doc-filename" class="muted">No PDF selected</span>
         </div>
         <div id="pdf-preview-pane" class="pdf-preview-pane">
           <iframe id="pdf-frame" title="COI PDF Preview"></iframe>
           <div id="pdf-placeholder" class="pdf-placeholder">
-            PDF preview will appear here once loaded.
+            Uploaded or sample PDF preview appears here.
           </div>
         </div>
       </div>
@@ -55,11 +63,11 @@
       <div class="right-column">
         <div class="card" id="fields-card">
           <div class="card-header">
-            <h2>Extracted COI Fields</h2>
+            <h2>Extracted Policy &amp; Party Data</h2>
           </div>
           <dl class="fields-grid" id="extracted-fields">
-            <div><dt>Insured Name</dt><dd id="field-insured_name" class="muted">Not listed</dd></div>
-            <div><dt>Producer Name</dt><dd id="field-producer_name" class="muted">Not listed</dd></div>
+            <div><dt>Insured Carrier</dt><dd id="field-insured_name" class="muted">Not listed</dd></div>
+            <div><dt>Insurance Producer</dt><dd id="field-producer_name" class="muted">Not listed</dd></div>
             <div><dt>Certificate Holder</dt><dd id="field-certificate_holder" class="muted">Not listed</dd></div>
             <div><dt>GL Policy #</dt><dd id="field-gl_policy_number" class="muted">Not listed</dd></div>
             <div><dt>GL Expiration</dt><dd id="field-gl_expiration_date" class="muted">Not listed</dd></div>
@@ -67,22 +75,52 @@
             <div><dt>AL Policy #</dt><dd id="field-al_policy_number" class="muted">Not listed</dd></div>
             <div><dt>AL Expiration</dt><dd id="field-al_expiration_date" class="muted">Not listed</dd></div>
             <div><dt>AL Limits</dt><dd id="field-al_limit_summary" class="muted">Not listed</dd></div>
+            <div><dt>Cargo Policy #</dt><dd id="field-cargo_policy_number" class="muted">Not listed</dd></div>
+            <div><dt>Cargo Limit</dt><dd id="field-cargo_limit_summary" class="muted">Not listed</dd></div>
+            <div><dt>Endorsements</dt><dd id="field-endorsements" class="muted">Not listed</dd></div>
           </dl>
         </div>
 
         <div class="card" id="rules-card">
           <div class="card-header">
-            <h2>Compliance &amp; Expiration Rules</h2>
+            <h2>Compliance &amp; Expiration Alerts</h2>
           </div>
           <ul id="rules-list" class="rules-list">
-            <li class="rule-item muted">No compliance checks run yet.</li>
+            <li class="rule-item muted">No compliance evaluation run yet.</li>
           </ul>
+          <div id="alert-box" class="alert-box hidden"></div>
         </div>
       </div>
     </section>
 
+    <section class="card history-card" id="history-card">
+      <div class="card-header">
+        <h2>Recent Processed Certificates</h2>
+        <span id="history-count" class="muted">0 records</span>
+      </div>
+      <div class="table-wrap">
+        <table class="history-table">
+          <thead>
+            <tr>
+              <th>File</th>
+              <th>Insured</th>
+              <th>GL Limit</th>
+              <th>GL Exp</th>
+              <th>Status</th>
+              <th>Confidence</th>
+            </tr>
+          </thead>
+          <tbody id="history-tbody">
+            <tr>
+              <td colspan="6" class="muted">No saved certificates loaded yet.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
     <details class="card raw-json-card">
-      <summary>Raw JSON Response</summary>
+      <summary>Raw API JSON Payload</summary>
       <pre id="raw-json-output">{}</pre>
     </details>
   </main>
