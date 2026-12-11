@@ -1,5 +1,6 @@
 import logging
 import os
+import re
 import tempfile
 import time
 from datetime import datetime
@@ -92,6 +93,33 @@ USE_MOCK_EXTRACTION = os.getenv("USE_MOCK_EXTRACTION", "false").strip().lower() 
     "yes",
 )
 
+PLACEHOLDER_POLICY_PHRASES = (
+    "goes here",
+    "policy #",
+    "policy number",
+    "not listed",
+    "n/a",
+    "none",
+    "tbd",
+    "pending",
+    "sample",
+    "example",
+    "enter policy",
+)
+
+
+def _clean_policy_number(raw: Optional[str]) -> Optional[str]:
+    if not raw:
+        return None
+    cleaned = raw.strip()
+    lowered = cleaned.lower()
+    if any(phrase in lowered for phrase in PLACEHOLDER_POLICY_PHRASES):
+        return None
+    # Policy numbers should contain at least one digit (not plain placeholder words)
+    if not re.search(r"\d", cleaned):
+        return None
+    return cleaned
+
 
 def _format_currency(amount: Optional[int]) -> Optional[str]:
     if amount is None:
@@ -135,7 +163,7 @@ def _coi_to_extracted_data(parsed: COIExtraction) -> dict[str, Any]:
             or al.each_occurrence
         )
         al_data = {
-            "policy_number": al.policy_number,
+            "policy_number": _clean_policy_number(al.policy_number),
             "effective_date": al.effective_date,
             "expiration_date": al.expiration_date,
             "any_auto": bool(al.any_auto),
@@ -146,7 +174,7 @@ def _coi_to_extracted_data(parsed: COIExtraction) -> dict[str, Any]:
     if cargo:
         cargo_limit = cargo.limit_summary or cargo.each_occurrence
         cargo_data = {
-            "policy_number": cargo.policy_number,
+            "policy_number": _clean_policy_number(cargo.policy_number),
             "effective_date": cargo.effective_date,
             "expiration_date": cargo.expiration_date,
             "cargo_limit": cargo_limit,
@@ -161,7 +189,7 @@ def _coi_to_extracted_data(parsed: COIExtraction) -> dict[str, Any]:
         "insured_email": parsed.insured_email,
         "policies": {
             "general_liability": {
-                "policy_number": gl.policy_number if gl else None,
+                "policy_number": _clean_policy_number(gl.policy_number) if gl else None,
                 "effective_date": gl.effective_date if gl else None,
                 "expiration_date": gl_exp,
                 "addl_insr": bool(parsed.is_additional_insured_checked or (gl and gl.addl_insr)),
