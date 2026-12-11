@@ -1,13 +1,92 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>frontend</title>
-  </head>
-  <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
-  </body>
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CredenClear — COI Compliance Demo</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-name">CredenClear</span>
+      <span class="brand-tag">COI Compliance</span>
+    </div>
+
+    <div class="demo-controls">
+      <label class="upload-btn" for="coi-file-input">Upload COI PDF</label>
+      <input id="coi-file-input" type="file" accept="application/pdf" hidden />
+
+      <button type="button" class="sample-btn" data-sample="dataset/pdfs/coi-example 2.pdf">
+        Sample: COI Example 2
+      </button>
+      <button type="button" class="sample-btn" data-sample="dataset/pdfs/sample-coi-west-monroe.pdf">
+        Sample: West Monroe
+      </button>
+
+      <span id="backend-status" class="status-pill">Ready</span>
+    </div>
+  </header>
+
+  <main class="container">
+    <section id="verdict-banner" class="verdict-banner verdict-neutral" aria-live="polite">
+      <div class="verdict-main">
+        <span id="verdict-badge" class="badge">WAITING FOR COI</span>
+        <p id="verdict-summary" class="verdict-summary">
+          Upload a Certificate of Insurance PDF or click a sample button to extract fields and check compliance.
+        </p>
+      </div>
+    </section>
+
+    <section class="workspace-grid">
+      <div class="card preview-card">
+        <div class="card-header">
+          <h2>Source Certificate</h2>
+          <span id="doc-filename" class="muted">No PDF selected</span>
+        </div>
+        <div id="pdf-preview-pane" class="pdf-preview-pane">
+          <iframe id="pdf-frame" title="COI PDF Preview"></iframe>
+          <div id="pdf-placeholder" class="pdf-placeholder">
+            PDF preview will appear here once loaded.
+          </div>
+        </div>
+      </div>
+
+      <div class="right-column">
+        <div class="card" id="fields-card">
+          <div class="card-header">
+            <h2>Extracted COI Fields</h2>
+          </div>
+          <dl class="fields-grid" id="extracted-fields">
+            <div><dt>Insured Name</dt><dd id="field-insured_name" class="muted">Not listed</dd></div>
+            <div><dt>Producer Name</dt><dd id="field-producer_name" class="muted">Not listed</dd></div>
+            <div><dt>Certificate Holder</dt><dd id="field-certificate_holder" class="muted">Not listed</dd></div>
+            <div><dt>GL Policy #</dt><dd id="field-gl_policy_number" class="muted">Not listed</dd></div>
+            <div><dt>GL Expiration</dt><dd id="field-gl_expiration_date" class="muted">Not listed</dd></div>
+            <div><dt>GL Limits</dt><dd id="field-gl_limit_summary" class="muted">Not listed</dd></div>
+            <div><dt>AL Policy #</dt><dd id="field-al_policy_number" class="muted">Not listed</dd></div>
+            <div><dt>AL Expiration</dt><dd id="field-al_expiration_date" class="muted">Not listed</dd></div>
+            <div><dt>AL Limits</dt><dd id="field-al_limit_summary" class="muted">Not listed</dd></div>
+          </dl>
+        </div>
+
+        <div class="card" id="rules-card">
+          <div class="card-header">
+            <h2>Compliance &amp; Expiration Rules</h2>
+          </div>
+          <ul id="rules-list" class="rules-list">
+            <li class="rule-item muted">No compliance checks run yet.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <details class="card raw-json-card">
+      <summary>Raw JSON Response</summary>
+      <pre id="raw-json-output">{}</pre>
+    </details>
+  </main>
+
+  <script src="app.js"></script>
+</body>
 </html>
