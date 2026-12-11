@@ -1,471 +1,757 @@
-import { useState } from 'react';
-import {
-  FileText,
-  Upload,
-  CheckCircle2,
-  Code2,
-  ShieldCheck,
-  ArrowRight,
-  Copy,
-  Check,
-  Terminal,
-  Cpu,
-  Layers,
-  Sparkles,
-  AlertTriangle
-} from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from "react";
+
+const API_BASE_URL =
+  import.meta.env.VITE_API_URL ||
+  (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1"
+    ? "http://127.0.0.1:8000"
+    : "https://credenclear-api.onrender.com");
+
+type TabKey = "audit" | "rules" | "history";
+
+interface CertificateRecord {
+  id: number;
+  file_name: string;
+  producer_name: string | null;
+  insured_name: string | null;
+  gl_limit: number | null;
+  gl_expiration_date: string | null;
+  has_additional_insured: boolean;
+  has_subrogation_waived: boolean;
+  compliance_status: string;
+  violations: unknown[];
+  confidence_score: number | string | null;
+  created_at: string;
+}
+
+interface ExtractResponse {
+  status?: string;
+  source_file?: string;
+  latency_ms?: number;
+  confidence_score?: number;
+  document_type?: string;
+  record_id?: number;
+  extracted_data?: {
+    producer_name?: string | null;
+    producer_email?: string | null;
+    insured_name?: string | null;
+    insured_email?: string | null;
+    certificate_holder?: string | null;
+    description_of_operations?: string | null;
+    policies?: {
+      general_liability?: {
+        policy_number?: string | null;
+        effective_date?: string | null;
+        expiration_date?: string | null;
+        addl_insr?: boolean;
+        subr_wvd?: boolean;
+        limits?: {
+          each_occurrence?: string | null;
+          general_aggregate?: string | null;
+          damage_to_rented_premises?: string | null;
+        };
+      } | null;
+      automobile_liability?: {
+        policy_number?: string | null;
+        effective_date?: string | null;
+        expiration_date?: string | null;
+        any_auto?: boolean;
+        combined_single_limit?: string | null;
+      } | null;
+      motor_truck_cargo?: {
+        policy_number?: string | null;
+        effective_date?: string | null;
+        expiration_date?: string | null;
+        cargo_limit?: string | null;
+        deductible?: string | null;
+        status?: string | null;
+      } | null;
+    };
+  };
+  validation?: {
+    passed?: boolean;
+    summary?: string;
+    violations?: unknown[];
+    rules?: Array<{
+      name?: string;
+      rule?: string;
+      passed?: boolean;
+      ok?: boolean;
+      message?: string;
+    }>;
+  };
+  alert_status?: unknown;
+}
+
+function displayVal(val: unknown): { text: string; empty: boolean } {
+  if (val === null || val === undefined || String(val).trim() === "") {
+    return { text: "Not listed", empty: true };
+  }
+  return { text: String(val), empty: false };
+}
+
+function formatRuleItem(item: unknown): string {
+  if (typeof item === "string") return item;
+  if (item && typeof item === "object") {
+    const obj = item as Record<string, unknown>;
+    return String(obj.message || obj.reason || obj.rule || JSON.stringify(obj));
+  }
+  return String(item);
+}
+
+function formatAlertText(alertStatus: unknown): string | null {
+  if (!alertStatus) return null;
+  if (typeof alertStatus === "string") return alertStatus;
+  if (typeof alertStatus === "object") {
+    const obj = alertStatus as Record<string, unknown>;
+    if (Array.isArray(obj.alerts) && obj.alerts.length > 0) {
+      return obj.alerts.map(formatRuleItem).join(" • ");
+    }
+    if (obj.message) return String(obj.message);
+    if (obj.status && String(obj.status).toUpperCase() !== "NONE") {
+      return `Expiration Alert: ${obj.status}`;
+    }
+  }
+  return null;
+}
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<'python' | 'node' | 'curl'>('python');
-  const [copied, setCopied] = useState<boolean>(false);
-  const [isProcessing, setIsProcessing] = useState<boolean>(false);
-  const [extractedData, setExtractedData] = useState<Record<string, any> | null>(null);
-  const [selectedFile, setSelectedFile] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<TabKey>("audit");
+  const [apiState, setApiState] = useState<"checking" | "online" | "offline">("checking");
+  const [apiLabel, setApiLabel] = useState("Connecting...");
 
-  const sampleJson = {
-    "status": "success",
-    "latency_ms": 385,
-    "confidence_score": 0.979,
-    "document_type": "ACORD_25_WITH_CARGO",
-    "extracted_data": {
-      "producer_name": "Apex Insurance Brokers LLC",
-      "producer_email": null,
-      "insured_name": "Swift Transport & Logistics Inc",
-      "insured_email": null,
-      "policies": {
-        "general_liability": {
-          "policy_number": "GL-9982341-26",
-          "expiration_date": "2027-06-15",
-          "addl_insr": true,
-          "subr_wvd": true,
-          "limits": {
-            "each_occurrence": "$1,000,000",
-            "damage_to_rented_premises": "$300,000",
-            "general_aggregate": "$2,000,000"
-          }
-        },
-        "automobile_liability": {
-          "policy_number": "AL-5541209-26",
-          "expiration_date": "2027-06-15",
-          "any_auto": true,
-          "combined_single_limit": "$1,000,000"
-        },
-        "motor_truck_cargo": {
-          "policy_number": "MTC-8832104-26",
-          "expiration_date": "2027-04-01",
-          "cargo_limit": "$100,000",
-          "deductible": "$1,000",
-          "reefer_exclusion": false,
-          "status": "ACTIVE"
-        }
-      },
-      "certificate_holder": "Global Freight Logistics Inc. 500 Market St, Chicago IL"
-    },
-    "validation": {
-      "passed": true,
-      "flags": [],
-      "expiring_soon": []
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const [selectedFileName, setSelectedFileName] = useState<string>("No PDF selected");
+  const [pdfPreviewUrl, setPdfPreviewUrl] = useState<string | null>(null);
+  const [result, setResult] = useState<ExtractResponse | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const [history, setHistory] = useState<CertificateRecord[]>([]);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const activeBlobUrlRef = useRef<string | null>(null);
+
+  const checkHealth = useCallback(async () => {
+    setApiState("checking");
+    setApiLabel("Checking API...");
+    try {
+      const res = await fetch(`${API_BASE_URL}/`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      setApiState("online");
+      setApiLabel(data.use_mock_extraction ? "API Online (Mock)" : `API Online • ${data.model || "Gemini"}`);
+    } catch {
+      setApiState("offline");
+      setApiLabel("API Offline");
     }
-  };
+  }, []);
 
-  const API_BASE_URL = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
+  const loadHistory = useCallback(async () => {
+    setLoadingHistory(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/certificates`);
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data)) {
+        setHistory(data);
+      }
+    } catch {
+      // Keep existing history if offline
+    } finally {
+      setLoadingHistory(false);
+    }
+  }, []);
 
-  const handleSimulateExtraction = async (input: File | string) => {
-    const filename = typeof input === "string" ? input : input.name;
+  useEffect(() => {
+    checkHealth();
+    loadHistory();
+    return () => {
+      if (activeBlobUrlRef.current) {
+        URL.revokeObjectURL(activeBlobUrlRef.current);
+      }
+    };
+  }, [checkHealth, loadHistory]);
 
-    setIsProcessing(true);
-    setSelectedFile(filename);
-    setExtractedData(null);
-
-    if (typeof input === "string") {
-      setTimeout(() => {
-        setIsProcessing(false);
-        setExtractedData(sampleJson);
-      }, 1800);
+  const handleUploadFile = async (file: File) => {
+    if (!file.name.toLowerCase().endsWith(".pdf")) {
+      setErrorMessage("Please upload a valid PDF (.pdf) Certificate of Insurance.");
       return;
     }
 
+    if (activeBlobUrlRef.current) {
+      URL.revokeObjectURL(activeBlobUrlRef.current);
+    }
+    const nextUrl = URL.createObjectURL(file);
+    activeBlobUrlRef.current = nextUrl;
+
+    setPdfPreviewUrl(nextUrl);
+    setSelectedFileName(file.name);
+    setErrorMessage(null);
+    setIsProcessing(true);
+    setActiveTab("audit");
+
     try {
       const formData = new FormData();
-      formData.append("file", input);
+      formData.append("file", file, file.name);
 
-      const response = await fetch(`${API_BASE_URL}/v1/extract`, {
+      const res = await fetch(`${API_BASE_URL}/api/extract`, {
         method: "POST",
         body: formData,
       });
 
-      if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(`Request failed (${response.status}): ${errorText}`);
+      if (!res.ok) {
+        const text = await res.text();
+        throw new Error(`HTTP ${res.status}: ${text}`);
       }
 
-      const data = await response.json();
-      setExtractedData(data);
+      const payload: ExtractResponse = await res.json();
+      setResult(payload);
+      setApiState("online");
+      await loadHistory();
     } catch (err) {
-      console.error("Extraction error:", err);
-      setExtractedData(sampleJson);
+      const msg = err instanceof Error ? err.message : "Extraction request failed.";
+      setErrorMessage(msg);
+      setResult(null);
     } finally {
       setIsProcessing(false);
     }
   };
 
-  const handleCopyCode = (codeText: string) => {
-    navigator.clipboard.writeText(codeText);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      void handleUploadFile(file);
+    }
+    e.target.value = "";
   };
 
-  const codeSnippets: Record<'python' | 'node' | 'curl', string> = {
-    python: "import requests\n\nurl = \"https://api.credenclear.com/v1/extract\"\nheaders = {\"Authorization\": \"Bearer cc_live_99831a...\"}\nfiles = {\"file\": open(\"certificate_of_insurance.pdf\", \"rb\")}\n\nresponse = requests.post(url, headers=headers, files=files)\nprint(response.json())",
-
-    node: "const axios = require('axios');\nconst FormData = require('form-data');\nconst fs = require('fs');\n\nasync function extractCOI() {\n  const form = new FormData();\n  form.append('file', fs.createReadStream('coi.pdf'));\n  const response = await axios.post('https://api.credenclear.com/v1/extract', form, {\n    headers: { ...form.getHeaders(), 'Authorization': 'Bearer cc_live_...' }\n  });\n  console.log(response.data);\n}\nextractCOI();",
-
-    curl: "curl -X POST https://api.credenclear.com/v1/extract \\\n  -H \"Authorization: Bearer cc_live_...\" \\\n  -F \"file=@/path/to/acord25.pdf\""
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDragOver(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) {
+      void handleUploadFile(file);
+    }
   };
 
-  const cargoInfo = extractedData?.extracted_data?.policies?.motor_truck_cargo;
-  const glInfo = extractedData?.extracted_data?.policies?.general_liability;
-  const alInfo = extractedData?.extracted_data?.policies?.automobile_liability;
-  const alertStatus = extractedData?.alert_status;
-  const expiringPolicies: Array<{
-    policy_type: string;
-    policy_number: string;
-    expiration_date: string;
-    days_remaining: number;
-    status: string;
-  }> = alertStatus?.expiring_policies ?? [];
+  const handleExportJson = () => {
+    if (!result) return;
+    const blob = new Blob([JSON.stringify(result, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${selectedFileName.replace(/\.pdf$/i, "") || "coi"}-audit.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  // KPI metrics derived from database history (or current result if DB empty)
+  const totalAudited = history.length || (result ? 1 : 0);
+  const compliantCount =
+    history.length > 0
+      ? history.filter((r) => String(r.compliance_status).toUpperCase() === "COMPLIANT").length
+      : result?.validation?.passed
+      ? 1
+      : 0;
+  const nonCompliantCount =
+    history.length > 0
+      ? history.filter((r) => String(r.compliance_status).toUpperCase() !== "COMPLIANT").length
+      : result && result.validation?.passed === false
+      ? 1
+      : 0;
+  const reviewNeededCount = history.filter((r) => {
+    const score = Number(r.confidence_score);
+    return !Number.isNaN(score) && score > 0 && score < 0.85;
+  }).length;
+
+  // Extracted fields
+  const extracted = result?.extracted_data;
+  const policies = extracted?.policies;
+  const gl = policies?.general_liability;
+  const al = policies?.automobile_liability;
+  const cargo = policies?.motor_truck_cargo;
+
+  const glLimitSummary =
+    gl?.limits?.each_occurrence && gl?.limits?.general_aggregate
+      ? `${gl.limits.each_occurrence} Occ / ${gl.limits.general_aggregate} Agg`
+      : gl?.limits?.each_occurrence || gl?.limits?.general_aggregate || null;
+
+  const violations = Array.isArray(result?.validation?.violations)
+    ? result!.validation!.violations!
+    : [];
+  const rules = Array.isArray(result?.validation?.rules) ? result!.validation!.rules! : [];
+  const isPassed =
+    result !== null
+      ? typeof result.validation?.passed === "boolean"
+        ? result.validation.passed
+        : violations.length === 0
+      : null;
+
+  const alertMessage = formatAlertText(result?.alert_status);
+
+  let verdictClass = "verdict-bar";
+  let verdictBadgeText = "READY FOR AUDIT";
+  let verdictDescription =
+    "Upload an ACORD 25 Certificate of Insurance PDF to extract policy coverage and verify carrier compliance.";
+
+  if (isProcessing) {
+    verdictBadgeText = "ANALYZING PDF";
+    verdictDescription = `Extracting policy limits, dates, and endorsements from ${selectedFileName}...`;
+  } else if (errorMessage) {
+    verdictClass = "verdict-bar fail";
+    verdictBadgeText = "AUDIT ERROR";
+    verdictDescription = errorMessage;
+  } else if (result) {
+    if (isPassed) {
+      verdictClass = "verdict-bar pass";
+      verdictBadgeText = "COMPLIANT • APPROVED";
+      verdictDescription =
+        result.validation?.summary || "All mandatory limits, dates, and endorsements meet dispatch standards.";
+    } else {
+      verdictClass = "verdict-bar fail";
+      verdictBadgeText = "NON-COMPLIANT • HOLD";
+      verdictDescription =
+        result.validation?.summary ||
+        `${violations.length} compliance violation(s) detected. Hold carrier dispatch.`;
+    }
+  }
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 selection:bg-indigo-500 selection:text-white font-sans">
-
-      {/* HEADER / NAVBAR */}
-      <header className="border-b border-slate-800/60 bg-slate-950/80 backdrop-blur-md sticky top-0 z-50">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-          <div className="flex items-center space-x-3">
-            <div className="h-9 w-9 rounded-xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center shadow-lg shadow-indigo-500/20">
-              <ShieldCheck className="h-5 w-5 text-white" />
+    <div>
+      {/* Top Navbar */}
+      <header className="navbar">
+        <div className="navbar-inner">
+          <div className="brand-group">
+            <div className="brand-logo">CC</div>
+            <div>
+              <div className="brand-title">
+                CredenClear
+                <span className="brand-pill">Enterprise</span>
+              </div>
+              <p className="brand-sub">Automated ACORD 25 Insurance Verification</p>
             </div>
-            <span className="text-lg font-bold tracking-tight bg-gradient-to-r from-white via-slate-200 to-slate-400 bg-clip-text text-transparent">
-              CredenClear
-            </span>
           </div>
-          <nav className="hidden md:flex items-center space-x-8 text-sm font-medium text-slate-400">
-            <a href="#features" className="hover:text-white transition-colors">Features</a>
-            <a href="#sandbox" className="hover:text-white transition-colors">API Sandbox</a>
-            <a href="#docs" className="hover:text-white transition-colors">Documentation</a>
-            <a href="#pricing" className="hover:text-white transition-colors">Pricing</a>
+
+          <nav className="nav-tabs" aria-label="Main sections">
+            <button
+              type="button"
+              className={`nav-tab ${activeTab === "audit" ? "active" : ""}`}
+              onClick={() => setActiveTab("audit")}
+            >
+              COI Audit Workspace
+            </button>
+            <button
+              type="button"
+              className={`nav-tab ${activeTab === "rules" ? "active" : ""}`}
+              onClick={() => setActiveTab("rules")}
+            >
+              Compliance Standards
+            </button>
+            <button
+              type="button"
+              className={`nav-tab ${activeTab === "history" ? "active" : ""}`}
+              onClick={() => {
+                setActiveTab("history");
+                void loadHistory();
+              }}
+            >
+              Audit Log ({history.length})
+            </button>
           </nav>
-          <div className="flex items-center space-x-4">
-            <a href="#sandbox" className="text-sm font-medium text-slate-300 hover:text-white px-3 py-2">Sign In</a>
-            <a href="#sandbox" className="bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium px-4 py-2 rounded-lg transition-all shadow-md shadow-indigo-600/20">
-              Get API Key
-            </a>
+
+          <div className="nav-actions">
+            <span className={`api-pill ${apiState}`}>
+              <span className="dot" />
+              {apiLabel}
+            </span>
           </div>
         </div>
       </header>
 
-      {/* HERO SECTION */}
-      <section className="relative pt-20 pb-24 overflow-hidden">
-        <div className="absolute top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[350px] bg-indigo-600/15 blur-[120px] rounded-full pointer-events-none" />
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10 text-center">
-          <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 text-xs font-semibold mb-6">
-            <Sparkles className="h-3.5 w-3.5" />
-            <span>Document AI Powered Engine v2.4</span>
+      <main className="main-wrap">
+        {/* Page Title + Actions */}
+        <div className="page-header">
+          <div>
+            <h1 className="page-title">Certificate of Insurance (COI) Compliance</h1>
+            <p className="page-desc">
+              Extract General Liability, Auto Liability, Cargo limits, and endorsements against freight dispatch rules.
+            </p>
           </div>
-          <h1 className="text-4xl sm:text-6xl font-extrabold tracking-tight text-white max-w-4xl mx-auto leading-tight">
-            Automate ACORD 25 Extraction with <span className="bg-gradient-to-r from-indigo-400 via-violet-400 to-cyan-400 bg-clip-text text-transparent">Sub-Second Precision</span>
-          </h1>
-          <p className="mt-6 text-lg sm:text-xl text-slate-400 max-w-2xl mx-auto font-normal">
-            Turn messy certificate of insurance PDFs into structured JSON instantly. Built for freight brokers, TMS platforms, and compliance teams.
-          </p>
-          <div className="mt-10 flex flex-col sm:flex-row justify-center items-center gap-4">
-            <a href="#sandbox" className="w-full sm:w-auto px-7 py-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold transition-all shadow-lg shadow-indigo-600/30 flex items-center justify-center space-x-2">
-              <span>Try Live Sandbox</span>
-              <ArrowRight className="h-4 w-4" />
-            </a>
-            <a href="#docs" className="w-full sm:w-auto px-7 py-3.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white font-semibold transition-all flex items-center justify-center space-x-2">
-              <Code2 className="h-4 w-4 text-slate-400" />
-              <span>View API Docs</span>
-            </a>
+
+          <div className="header-buttons">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="application/pdf"
+              style={{ display: "none" }}
+              onChange={handleFileInputChange}
+            />
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={isProcessing}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              {isProcessing ? "Processing..." : "Upload COI PDF"}
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={!result}
+              onClick={handleExportJson}
+            >
+              Export JSON
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              disabled={loadingHistory}
+              onClick={() => void loadHistory()}
+            >
+              {loadingHistory ? "Refreshing..." : "Refresh Log"}
+            </button>
           </div>
         </div>
-      </section>
 
-      {/* INTERACTIVE SANDBOX SECTION */}
-      <section id="sandbox" className="py-16 bg-slate-900/40 border-y border-slate-800/60">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center mb-12">
-            <h2 className="text-2xl sm:text-3xl font-bold text-white tracking-tight">Experience the Extraction Engine</h2>
-            <p className="text-slate-400 mt-2 text-sm sm:text-base">Drop a sample COI below or test with pre-loaded mock files to see live JSON output.</p>
+        {/* KPI Strip */}
+        <section className="kpi-grid">
+          <div className="kpi-card">
+            <div className="kpi-label">Total Audited</div>
+            <div className="kpi-value">{totalAudited}</div>
+            <div className="kpi-sub">Processed certificates</div>
           </div>
+          <div className="kpi-card kpi-pass">
+            <div className="kpi-label">Compliant</div>
+            <div className="kpi-value">{compliantCount}</div>
+            <div className="kpi-sub">Cleared for dispatch</div>
+          </div>
+          <div className="kpi-card kpi-warn">
+            <div className="kpi-label">Review Needed</div>
+            <div className="kpi-value">{reviewNeededCount}</div>
+            <div className="kpi-sub">Confidence &lt; 85%</div>
+          </div>
+          <div className="kpi-card kpi-fail">
+            <div className="kpi-label">Non-Compliant</div>
+            <div className="kpi-value">{nonCompliantCount}</div>
+            <div className="kpi-sub">Failed policy rules</div>
+          </div>
+        </section>
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-
-            {/* LEFT PANE: UPLOAD */}
-            <div className="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl">
-              <h3 className="text-sm font-semibold text-slate-300 uppercase tracking-wider mb-4 flex items-center space-x-2">
-                <Upload className="h-4 w-4 text-indigo-400" />
-                <span>Input Document</span>
-              </h3>
-
-              <input
-                id="real-file-input"
-                type="file"
-                accept=".pdf"
-                className="hidden"
-                onChange={(e) => {
-                  if (e.target.files && e.target.files[0]) {
-                    handleSimulateExtraction(e.target.files[0]);
-                  }
-                }}
-              />
-
-              <div
-                onClick={() => document.getElementById('real-file-input')?.click()}
-                className="border-2 border-dashed border-slate-700 hover:border-indigo-500/60 rounded-xl p-8 text-center cursor-pointer bg-slate-950/50 hover:bg-slate-800/30 transition-all group"
-              >
-                <div className="h-12 w-12 rounded-full bg-indigo-600/10 text-indigo-400 mx-auto flex items-center justify-center mb-4 group-hover:scale-110 transition-transform">
-                  <FileText className="h-6 w-6" />
-                </div>
-                <p className="text-sm font-medium text-slate-200">Click to upload ACORD 25 PDF</p>
-                <p className="text-xs text-slate-500 mt-1">Select any PDF from your Mac</p>
-              </div>
-
-              <div className="mt-6">
-                <p className="text-xs font-semibold text-slate-400 mb-3 uppercase tracking-wider">Or test with preset samples:</p>
-                <div className="space-y-2">
-                  {[
-                    "Swift_Logistics_COI_2026.pdf",
-                    "Apex_Freight_Insurance_Form.pdf",
-                    "Midwest_Transport_Liability.pdf"
-                  ].map((fileName, idx) => (
-                    <button
-                      key={idx}
-                      onClick={() => handleSimulateExtraction(fileName)}
-                      className="w-full text-left px-3.5 py-2.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800/80 text-xs text-slate-300 flex items-center justify-between transition-colors group"
-                    >
-                      <span className="truncate">{fileName}</span>
-                      <span className="text-indigo-400 group-hover:translate-x-0.5 transition-transform font-mono text-[10px]">Test ➔</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
+        {/* Verdict Bar */}
+        <section className={verdictClass} aria-live="polite">
+          <div className="verdict-left">
+            <span className="verdict-badge">{verdictBadgeText}</span>
+            <p className="verdict-text">{verdictDescription}</p>
+          </div>
+          {result && (
+            <div className="verdict-meta">
+              {typeof result.confidence_score === "number" && (
+                <span>Confidence: {(result.confidence_score * 100).toFixed(1)}%</span>
+              )}
+              {typeof result.latency_ms === "number" && <span> • {result.latency_ms} ms</span>}
+              {result.record_id ? <span> • ID #{result.record_id}</span> : null}
             </div>
+          )}
+        </section>
 
-            {/* RIGHT PANE: OUTPUT */}
-            <div className="lg:col-span-7 bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl">
-              <div className="flex items-center justify-between pb-4 border-b border-slate-800">
-                <div className="flex items-center space-x-2">
-                  <Terminal className="h-4 w-4 text-emerald-400" />
-                  <span className="text-sm font-semibold text-slate-300">API Response Preview</span>
+        {/* TAB 1: COI AUDIT WORKSPACE */}
+        {activeTab === "audit" && (
+          <>
+            <section className="workspace">
+              {/* Left Column: Dropzone + PDF Viewer */}
+              <div className="panel">
+                <div className="panel-head">
+                  <h2 className="panel-title">Source Certificate Document</h2>
+                  <span className="panel-tag">{selectedFileName}</span>
                 </div>
-                {selectedFile && (
-                  <span className="text-xs bg-slate-800 text-slate-300 px-2.5 py-1 rounded-md font-mono">
-                    {selectedFile}
-                  </span>
+
+                <div
+                  className={`dropzone ${isDragOver ? "dragover" : ""}`}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setIsDragOver(true);
+                  }}
+                  onDragLeave={() => setIsDragOver(false)}
+                  onDrop={handleDrop}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <div className="dropzone-icon">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                      <polyline points="17 8 12 3 7 8" />
+                      <line x1="12" y1="3" x2="12" y2="15" />
+                    </svg>
+                  </div>
+                  <p className="dropzone-title">Drag &amp; drop an ACORD 25 PDF here</p>
+                  <p className="dropzone-hint">or click to browse local files (PDF up to 25MB)</p>
+                  <button type="button" className="btn btn-secondary">
+                    Select PDF File
+                  </button>
+                </div>
+
+                {pdfPreviewUrl && (
+                  <div className="pdf-viewer-wrap">
+                    <iframe
+                      className="pdf-iframe"
+                      src={pdfPreviewUrl}
+                      title="Uploaded Certificate PDF"
+                    />
+                  </div>
                 )}
               </div>
-{extractedData && alertStatus && (
-                alertStatus.alert_needed && expiringPolicies.length > 0 ? (
-                  <div className="mt-4 rounded-xl bg-rose-950/40 border border-rose-500/40 p-3.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center space-x-2">
-                        <AlertTriangle className="h-4 w-4 text-rose-400 flex-shrink-0" />
-                        <span className="text-xs font-semibold text-rose-300 uppercase tracking-wider">
-                          {expiringPolicies.length} Expiration {expiringPolicies.length === 1 ? 'Alert' : 'Alerts'}
+
+              {/* Right Column: Extracted Data + Rules */}
+              <div className="stack-col">
+                <div className="panel">
+                  <div className="panel-head">
+                    <h2 className="panel-title">Extracted Policy &amp; Party Details</h2>
+                    <span className="panel-tag">{result?.document_type || "ACORD 25"}</span>
+                  </div>
+
+                  <div className="policy-body">
+                    <div>
+                      <p className="section-label">Named Parties</p>
+                      <div className="info-grid">
+                        {[
+                          ["Insured Carrier", extracted?.insured_name],
+                          ["Insurance Producer", extracted?.producer_name],
+                          ["Certificate Holder", extracted?.certificate_holder],
+                        ].map(([label, raw]) => {
+                          const { text, empty } = displayVal(raw);
+                          return (
+                            <div className="info-item" key={String(label)}>
+                              <div className="info-key">{label}</div>
+                              <div className={`info-val ${empty ? "empty" : ""}`}>{text}</div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div>
+                      <p className="section-label">Commercial General Liability (GL)</p>
+                      <div className="info-grid">
+                        {[
+                          ["Policy Number", gl?.policy_number],
+                          ["Expiration Date", gl?.expiration_date],
+                          ["Coverage Limits", glLimitSummary],
+                        ].map(([label, raw]) => {
+                          const { text, empty } = displayVal(raw);
+                          return (
+                            <div className="info-item" key={String(label)}>
+                              <div className="info-key">{label}</div>
+                              <div className={`info-val ${empty ? "empty" : ""}`}>{text}</div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div>
+                      <p className="section-label">Automobile Liability &amp; Motor Truck Cargo</p>
+                      <div className="info-grid">
+                        {[
+                          ["Auto Policy #", al?.policy_number],
+                          ["Auto Expiration", al?.expiration_date],
+                          ["Auto CSL Limit", al?.combined_single_limit],
+                          ["Cargo Policy #", cargo?.policy_number],
+                          ["Cargo Expiration", cargo?.expiration_date],
+                          ["Cargo Limit", cargo?.cargo_limit],
+                        ].map(([label, raw]) => {
+                          const { text, empty } = displayVal(raw);
+                          return (
+                            <div className="info-item" key={String(label)}>
+                              <div className="info-key">{label}</div>
+                              <div className={`info-val ${empty ? "empty" : ""}`}>{text}</div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div>
+                      <p className="section-label">Required Endorsements</p>
+                      <div className="endorsement-row">
+                        <span className={`chip ${gl ? (gl.addl_insr ? "yes" : "no") : ""}`}>
+                          Additional Insured: {gl ? (gl.addl_insr ? "Verified" : "Missing") : "—"}
+                        </span>
+                        <span className={`chip ${gl ? (gl.subr_wvd ? "yes" : "no") : ""}`}>
+                          Waiver of Subrogation: {gl ? (gl.subr_wvd ? "Verified" : "Missing") : "—"}
+                        </span>
+                        <span className={`chip ${al ? (al.any_auto ? "yes" : "") : ""}`}>
+                          Any Auto: {al ? (al.any_auto ? "Yes" : "Scheduled Only") : "—"}
                         </span>
                       </div>
-                      {alertStatus.contact_lookup?.suggested_fallback && (
-                        <span className="text-[11px] font-mono text-rose-300/80">
-                          Contact: {alertStatus.contact_lookup.email || alertStatus.contact_lookup.suggested_fallback}
-                        </span>
-                      )}
                     </div>
+                  </div>
+                </div>
 
-                    <div className="mt-2.5 space-y-1.5">
-                      {expiringPolicies.map((policy, idx) => (
-                        <div
-                          key={idx}
-                          className="flex items-center justify-between text-xs bg-slate-950/70 rounded-lg px-3 py-2 border border-slate-800/80"
-                        >
-                          <div className="truncate pr-2">
-                            <span className="font-semibold text-slate-200">{policy.policy_type}</span>
-                            <span className="text-slate-500 ml-2 font-mono">#{policy.policy_number}</span>
-                          </div>
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase whitespace-nowrap ${
-                              policy.status === 'EXPIRED'
-                                ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
-                                : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
-                            }`}
-                          >
-                            {policy.status === 'EXPIRED'
-                              ? `Expired (${Math.abs(policy.days_remaining)}d ago)`
-                              : `Expires in ${policy.days_remaining}d`}
-                          </span>
+                {/* Rules Evaluation Card */}
+                <div className="panel">
+                  <div className="panel-head">
+                    <h2 className="panel-title">Compliance Rules &amp; Expiration Checks</h2>
+                    <span className="panel-tag">
+                      {result ? `${violations.length} violation(s)` : "Awaiting PDF"}
+                    </span>
+                  </div>
+
+                  <div className="rules-stack">
+                    {!result && (
+                      <div className="rule-row">
+                        <span className="rule-status">IDLE</span>
+                        <span>Upload a certificate to evaluate coverage thresholds and expiration dates.</span>
+                      </div>
+                    )}
+
+                    {result && violations.length > 0 &&
+                      violations.map((v, idx) => (
+                        <div className="rule-row fail" key={idx}>
+                          <span className="rule-status">FAIL</span>
+                          <span>{formatRuleItem(v)}</span>
                         </div>
                       ))}
-                    </div>
-                  </div>
-                ) : (
-                  <div className="mt-4 flex items-center space-x-2 rounded-xl bg-emerald-950/30 border border-emerald-500/30 px-3.5 py-2.5 text-xs text-emerald-300">
-                    <CheckCircle2 className="h-4 w-4 text-emerald-400 flex-shrink-0" />
-                    <span>All extracted policies are active with no upcoming expirations.</span>
-                  </div>
-                )
-              )}
-              {extractedData && cargoInfo && (
-                <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div className="rounded-xl bg-slate-950 border border-indigo-500/30 p-3">
-                    <p className="text-[10px] uppercase tracking-wider text-slate-400">Cargo Limit</p>
-                    <p className="text-base font-bold text-indigo-400 mt-0.5">
-                      {cargoInfo.cargo_limit ?? 'N/A'}
-                    </p>
+
+                    {result && rules.length > 0 &&
+                      rules.map((r, idx) => {
+                        const ok = Boolean(r.passed ?? r.ok);
+                        return (
+                          <div className={`rule-row ${ok ? "pass" : "fail"}`} key={idx}>
+                            <span className="rule-status">{ok ? "PASS" : "FAIL"}</span>
+                            <span>
+                              <strong>{r.name || r.rule || "Rule"}:</strong> {r.message || (ok ? "Passed" : "Failed")}
+                            </span>
+                          </div>
+                        );
+                      })}
+
+                    {result && violations.length === 0 && rules.length === 0 && (
+                      <div className="rule-row pass">
+                        <span className="rule-status">PASS</span>
+                        <span>All active policy limits, expiration dates, and endorsements passed validation.</span>
+                      </div>
+                    )}
                   </div>
 
-                  <div className="rounded-xl bg-slate-950 border border-amber-500/30 p-3">
-                    <p className="text-[10px] uppercase tracking-wider text-slate-400">Cargo Deductible</p>
-                    <p className="text-base font-bold text-amber-400 mt-0.5">
-                      {cargoInfo.deductible ?? 'N/A'}
-                    </p>
-                  </div>
-
-                  <div className="rounded-xl bg-slate-950 border border-emerald-500/30 p-3">
-                    <p className="text-[10px] uppercase tracking-wider text-slate-400">Policy & Status</p>
-                    <p className="text-xs font-mono font-semibold text-emerald-400 mt-1 truncate">
-                      {cargoInfo.policy_number ?? '—'} · {cargoInfo.status ?? '—'}
-                    </p>
-                  </div>
+                  {alertMessage && <div className="alert-banner">{alertMessage}</div>}
                 </div>
-              )}
-              {extractedData && (glInfo || alInfo) && (
-                <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {glInfo && (
-                    <div className="rounded-xl bg-slate-950 border border-cyan-500/30 p-3">
-                      <p className="text-[10px] uppercase tracking-wider text-slate-400">
-                        General Liability (GL)
-                      </p>
-                      <p className="text-base font-bold text-cyan-400 mt-0.5">
-                        {glInfo.limits?.each_occurrence ?? 'N/A'} / {glInfo.limits?.general_aggregate ?? 'N/A'}
-                      </p>
-                      <p className="text-[11px] font-mono text-slate-400 mt-1 truncate">
-                        {glInfo.policy_number ?? '—'} · Exp {glInfo.expiration_date ?? '—'}
-                      </p>
-                    </div>
-                  )}
+              </div>
+            </section>
 
-                  {alInfo && (
-                    <div className="rounded-xl bg-slate-950 border border-violet-500/30 p-3">
-                      <p className="text-[10px] uppercase tracking-wider text-slate-400">
-                        Automobile Liability (AL)
-                      </p>
-                      <p className="text-base font-bold text-violet-400 mt-0.5">
-                        {alInfo.combined_single_limit ?? 'N/A'}
-                      </p>
-                      <p className="text-[11px] font-mono text-slate-400 mt-1 truncate">
-                        {alInfo.policy_number ?? '—'} · Exp {alInfo.expiration_date ?? '—'}
-                      </p>
-                    </div>
-                  )}
+            {/* Raw JSON Drawer */}
+            <details className="json-details">
+              <summary>Inspect Raw API JSON Response</summary>
+              <pre className="json-pre">
+                {result ? JSON.stringify(result, null, 2) : "// Upload a certificate to view raw extraction JSON"}
+              </pre>
+            </details>
+          </>
+        )}
+
+        {/* TAB 2: COMPLIANCE STANDARDS */}
+        {activeTab === "rules" && (
+          <section className="panel">
+            <div className="panel-head">
+              <h2 className="panel-title">Active Carrier Compliance Thresholds</h2>
+              <span className="panel-tag">Rules_Validation.py</span>
+            </div>
+            <div className="policy-body">
+              <div className="info-grid">
+                <div className="info-item">
+                  <div className="info-key">General Liability Minimum</div>
+                  <div className="info-val">$1,000,000 Each Occurrence</div>
                 </div>
-              )}
-
-              <div className="mt-3 max-h-[360px] overflow-auto rounded-xl bg-slate-950 p-4 border border-slate-800/80 font-mono text-xs relative">
-                {isProcessing ? (
-                  <div className="py-20 flex flex-col items-center justify-center space-y-3">
-                    <div className="animate-spin rounded-full h-8 w-8 border-2 border-indigo-500 border-t-transparent" />
-                    <p className="text-slate-400 text-xs animate-pulse">Running Document AI extraction model...</p>
-                  </div>
-                ) : extractedData ? (
-                  <pre className="text-emerald-400 leading-relaxed m-0">
-                    {JSON.stringify(extractedData, null, 2)}
-                  </pre>
-                ) : (
-                  <div className="py-20 flex flex-col items-center justify-center text-slate-600 text-center">
-                    <Cpu className="h-8 w-8 mb-2 opacity-40" />
-                    <p>Select a sample document on the left to trigger the extraction endpoint.</p>
-                  </div>
-                )}
+                <div className="info-item">
+                  <div className="info-key">Auto Liability Minimum</div>
+                  <div className="info-val">$1,000,000 Combined Single Limit</div>
+                </div>
+                <div className="info-item">
+                  <div className="info-key">Motor Truck Cargo Minimum</div>
+                  <div className="info-val">$100,000 per Load</div>
+                </div>
+                <div className="info-item">
+                  <div className="info-key">Additional Insured</div>
+                  <div className="info-val">Required on General Liability</div>
+                </div>
+                <div className="info-item">
+                  <div className="info-key">Waiver of Subrogation</div>
+                  <div className="info-val">Required on General Liability</div>
+                </div>
+                <div className="info-item">
+                  <div className="info-key">Expiration Monitoring</div>
+                  <div className="info-val">Flags expired &amp; ≤ 30-day policies</div>
+                </div>
               </div>
             </div>
+          </section>
+        )}
 
-          </div>
-        </div>
-      </section>
-
-      {/* DEVELOPER CODE SNIPPETS */}
-      <section id="docs" className="py-20 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 items-center">
-          <div>
-            <div className="inline-flex items-center space-x-2 text-indigo-400 text-xs font-semibold uppercase tracking-wider mb-3">
-              <Layers className="h-4 w-4" />
-              <span>Developer First</span>
+        {/* TAB 3: AUDIT LOG */}
+        {activeTab === "history" && (
+          <section className="panel">
+            <div className="panel-head">
+              <h2 className="panel-title">Database Audit Log</h2>
+              <span className="panel-tag">{history.length} total records</span>
             </div>
-            <h2 className="text-3xl font-extrabold text-white tracking-tight">Integrates into your TMS in minutes.</h2>
-            <p className="mt-4 text-slate-400 text-base leading-relaxed">
-              Clean, predictable JSON responses. Every extraction includes bounding box coordinates, confidence percentages, and boolean checkbox flags for Additional Insured and Waiver of Subrogation.
-            </p>
-            <ul className="mt-6 space-y-3 text-sm text-slate-300">
-              <li className="flex items-center space-x-3">
-                <CheckCircle2 className="h-5 w-5 text-indigo-400 flex-shrink-0" />
-                <span>99.2% extraction accuracy on ACORD 25 forms</span>
-              </li>
-              <li className="flex items-center space-x-3">
-                <CheckCircle2 className="h-5 w-5 text-indigo-400 flex-shrink-0" />
-                <span>Automatic limit calculation ($1M/$2M general liability)</span>
-              </li>
-              <li className="flex items-center space-x-3">
-                <CheckCircle2 className="h-5 w-5 text-indigo-400 flex-shrink-0" />
-                <span>Webhook notifications for asynchronous batch processing</span>
-              </li>
-            </ul>
-          </div>
-
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-2xl">
-            <div className="bg-slate-950 px-4 py-3 border-b border-slate-800 flex items-center justify-between">
-              <div className="flex space-x-2">
-                {(['python', 'node', 'curl'] as const).map((lang) => (
-                  <button
-                    key={lang}
-                    onClick={() => setActiveTab(lang)}
-                    className={`px-3 py-1 rounded-md text-xs font-medium uppercase transition-all ${
-                      activeTab === lang
-                        ? 'bg-indigo-600 text-white shadow-sm'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    {lang}
-                  </button>
-                ))}
-              </div>
-              <button
-                onClick={() => handleCopyCode(codeSnippets[activeTab])}
-                className="text-slate-400 hover:text-white p-1.5 rounded-lg hover:bg-slate-800 transition-colors flex items-center space-x-1 text-xs"
-                title="Copy code"
-              >
-                {copied ? <Check className="h-4 w-4 text-emerald-400" /> : <Copy className="h-4 w-4" />}
-                <span>{copied ? 'Copied!' : 'Copy'}</span>
-              </button>
+            <div className="table-container">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>Document</th>
+                    <th>Insured Carrier</th>
+                    <th>GL Limit</th>
+                    <th>GL Expiration</th>
+                    <th>Endorsements</th>
+                    <th>Status</th>
+                    <th>Confidence</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {history.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} style={{ color: "#64748b" }}>
+                        No certificate records saved in database yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    history.map((rec) => {
+                      const passed = String(rec.compliance_status).toUpperCase() === "COMPLIANT";
+                      const conf =
+                        rec.confidence_score !== null && rec.confidence_score !== undefined
+                          ? `${(Number(rec.confidence_score) * 100).toFixed(1)}%`
+                          : "—";
+                      return (
+                        <tr key={rec.id}>
+                          <td>#{rec.id}</td>
+                          <td>{rec.file_name}</td>
+                          <td>{rec.insured_name || "Not listed"}</td>
+                          <td>
+                            {typeof rec.gl_limit === "number"
+                              ? `$${rec.gl_limit.toLocaleString()}`
+                              : "—"}
+                          </td>
+                          <td>{rec.gl_expiration_date || "—"}</td>
+                          <td>
+                            {rec.has_additional_insured ? "AI" : "—"} /{" "}
+                            {rec.has_subrogation_waived ? "WOS" : "—"}
+                          </td>
+                          <td>
+                            <span className={`status-tag ${passed ? "pass" : "fail"}`}>
+                              {rec.compliance_status}
+                            </span>
+                          </td>
+                          <td>{conf}</td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
             </div>
-            <div className="p-4 bg-slate-950 font-mono text-xs text-indigo-200 overflow-x-auto">
-              <pre>{codeSnippets[activeTab]}</pre>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* FOOTER */}
-      <footer className="border-t border-slate-800/80 bg-slate-950 py-8">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between text-xs text-slate-500">
-          <div className="flex items-center space-x-2 mb-4 sm:mb-0">
-            <ShieldCheck className="h-4 w-4 text-indigo-500" />
-            <span className="font-semibold text-slate-400">CredenClear API</span>
-            <span>— Automated Insurance Verification</span>
-          </div>
-          <p>© 2026 CredenClear Inc. All rights reserved.</p>
-        </div>
-      </footer>
-
+          </section>
+        )}
+      </main>
     </div>
   );
 }
