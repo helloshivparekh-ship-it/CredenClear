@@ -6,6 +6,8 @@ const API_BASE_URL =
     ? "http://127.0.0.1:8000"
     : "https://credenclear-api.onrender.com");
 
+const ACCESS_CODE = String(import.meta.env.VITE_ACCESS_CODE || "").trim();
+
 type TabKey = "audit" | "rules" | "history";
 
 interface CertificateRecord {
@@ -115,6 +117,17 @@ function formatAlertText(alertStatus: unknown): string | null {
 }
 
 export default function App() {
+  const [unlocked, setUnlocked] = useState<boolean>(() => {
+    if (!ACCESS_CODE) return true;
+    try {
+      return sessionStorage.getItem("credenclear-unlocked") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [passcodeInput, setPasscodeInput] = useState("");
+  const [passcodeError, setPasscodeError] = useState<string | null>(null);
+
   const [activeTab, setActiveTab] = useState<TabKey>("audit");
   const [theme, setTheme] = useState<"light" | "dark">(() => {
     try {
@@ -182,14 +195,101 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (!unlocked) return;
     void checkHealth();
     void loadHistory();
+  }, [unlocked, checkHealth, loadHistory]);
+
+  useEffect(() => {
     return () => {
       if (activeBlobUrlRef.current) {
         URL.revokeObjectURL(activeBlobUrlRef.current);
       }
     };
-  }, [checkHealth, loadHistory]);
+  }, []);
+
+  if (!unlocked) {
+    return (
+      <div
+        style={{
+          minHeight: "100vh",
+          display: "grid",
+          placeItems: "center",
+          padding: "1.5rem",
+          background: "var(--bg)",
+          color: "var(--text)",
+        }}
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (passcodeInput.trim() === ACCESS_CODE) {
+              try {
+                sessionStorage.setItem("credenclear-unlocked", "1");
+              } catch {
+                // Ignore storage restrictions
+              }
+              setUnlocked(true);
+              setPasscodeError(null);
+            } else {
+              setPasscodeError("Incorrect access code. Try again.");
+            }
+          }}
+          style={{
+            width: "100%",
+            maxWidth: "380px",
+            background: "var(--surface)",
+            border: "1px solid var(--border)",
+            borderRadius: "var(--radius-lg)",
+            padding: "1.5rem",
+            boxShadow: "var(--shadow-md)",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "0.75rem" }}>
+            <span className="brand-pill">Private Preview</span>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => setTheme((prev) => (prev === "light" ? "dark" : "light"))}
+            >
+              {theme === "light" ? "Dark" : "Light"}
+            </button>
+          </div>
+          <h1 className="page-title" style={{ fontSize: "1.2rem", marginBottom: "0.35rem" }}>
+            CredenClear Access Gate
+          </h1>
+          <p className="page-desc" style={{ marginBottom: "1rem" }}>
+            Enter your access code to view the COI verification dashboard.
+          </p>
+          <input
+            type="password"
+            value={passcodeInput}
+            onChange={(e) => setPasscodeInput(e.target.value)}
+            placeholder="Access code"
+            autoFocus
+            style={{
+              width: "100%",
+              padding: "0.6rem 0.75rem",
+              borderRadius: "var(--radius-md)",
+              border: "1px solid var(--border-strong)",
+              background: "var(--surface-alt)",
+              color: "var(--text)",
+              marginBottom: "0.75rem",
+              boxSizing: "border-box",
+            }}
+          />
+          {passcodeError && (
+            <p style={{ fontSize: "0.82rem", color: "var(--fail-solid)", margin: "0 0 0.75rem" }}>
+              {passcodeError}
+            </p>
+          )}
+          <button type="submit" className="btn btn-primary" style={{ width: "100%" }}>
+            Unlock Dashboard
+          </button>
+        </form>
+      </div>
+    );
+  }
 
   const handleUploadFile = async (file: File) => {
     if (!file.name.toLowerCase().endsWith(".pdf")) {
@@ -382,29 +482,7 @@ export default function App() {
               onClick={() => setTheme((prev) => (prev === "light" ? "dark" : "light"))}
               aria-label={`Switch to ${theme === "light" ? "dark" : "light"} theme`}
             >
-              {theme === "light" ? (
-                <>
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-                  </svg>
-                  Dark
-                </>
-              ) : (
-                <>
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <circle cx="12" cy="12" r="5" />
-                    <line x1="12" y1="1" x2="12" y2="3" />
-                    <line x1="12" y1="21" x2="12" y2="23" />
-                    <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" />
-                    <line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
-                    <line x1="1" y1="12" x2="3" y2="12" />
-                    <line x1="21" y1="12" x2="23" y2="12" />
-                    <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" />
-                    <line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
-                  </svg>
-                  Light
-                </>
-              )}
+              {theme === "light" ? "Dark" : "Light"}
             </button>
 
             <span className={`api-pill ${apiState}`}>
@@ -718,7 +796,7 @@ export default function App() {
                 </div>
                 <div className="info-item">
                   <div className="info-key">Expiration Monitoring</div>
-                  <div className="info-val">Flags expired &amp; ≤ 30-day policies</div>
+                  <div className="info-val">Flags expired &amp; policies expiring within 30 days</div>
                 </div>
               </div>
             </div>
