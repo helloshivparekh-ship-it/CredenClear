@@ -409,43 +409,39 @@ export default function App() {
           </div>
         </div>
 
-        <div
-          className={`rounded-xl border overflow-x-auto ${
-            isLight ? "border-slate-200" : "border-slate-800"
-          }`}
-        >
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr
-                className={`border-b text-[11px] uppercase tracking-wider ${
-                  isLight
-                    ? "bg-slate-50 border-slate-200 text-slate-500"
-                    : "bg-slate-950/70 border-slate-800 text-slate-400"
-                }`}
-              >
-                <th className="py-2.5 px-3.5">Coverage</th>
-                <th className="py-2.5 px-3.5">Policy #</th>
-                <th className="py-2.5 px-3.5">Limits</th>
-                <th className="py-2.5 px-3.5">Dates</th>
-                <th className="py-2.5 px-3.5">Endorsements</th>
-              </tr>
-            </thead>
-            <tbody
-              className={`divide-y ${
-                isLight ? "divide-slate-200" : "divide-slate-800/70"
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+          {rows.map((r) => (
+            <div
+              key={r.line}
+              className={`p-4 rounded-xl border space-y-2 ${
+                isLight
+                  ? "bg-slate-50 border-slate-200"
+                  : "bg-slate-950/60 border-slate-800"
               }`}
             >
-              {rows.map((r) => (
-                <tr key={r.line}>
-                  <td className="py-2.5 px-3.5 font-semibold">{r.line}</td>
-                  <td className="py-2.5 px-3.5 font-mono">{r.policyNo}</td>
-                  <td className="py-2.5 px-3.5">{r.limits}</td>
-                  <td className="py-2.5 px-3.5 font-mono">{r.dates}</td>
-                  <td className="py-2.5 px-3.5">{r.flags}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+              <div className="font-bold text-sm border-b border-slate-800/40 pb-1.5">
+                {r.line}
+              </div>
+              <div>
+                <span className="text-slate-400 block text-[11px]">Policy #</span>
+                <span className="font-mono">{r.policyNo}</span>
+              </div>
+              <div>
+                <span className="text-slate-400 block text-[11px]">Limits</span>
+                <span>{r.limits}</span>
+              </div>
+              <div>
+                <span className="text-slate-400 block text-[11px]">Dates</span>
+                <span className="font-mono">{r.dates}</span>
+              </div>
+              <div>
+                <span className="text-slate-400 block text-[11px]">
+                  Endorsements
+                </span>
+                <span>{r.flags}</span>
+              </div>
+            </div>
+          ))}
         </div>
 
         {violations.length > 0 && (
@@ -591,7 +587,9 @@ export default function App() {
                 <FileCode2 className="w-5 h-5 text-blue-400" />
                 <div>
                   <h3 className="text-sm font-bold">
-                    {cleanText(inspectedRecord.insured_name ?? inspectedRecord.filename)}
+                    {cleanText(
+                      inspectedRecord.insured_name ?? inspectedRecord.filename
+                    )}
                   </h3>
                   <p className="text-xs text-slate-400">
                     {inspectedRecord.filename} · Confidence{" "}
