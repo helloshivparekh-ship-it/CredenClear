@@ -1,74 +1,53 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
+import type { AuditRecord } from "./types";
+import { DashboardTab, type DemoSessionInfo } from "./components/DashboardTab";
+import {
+  ShieldCheck,
+  Sun,
+  Moon,
+  FileCode2,
+  X,
+  CheckCircle2,
+  AlertTriangle,
+  Copy,
+  Check,
+  Send,
+} from "lucide-react";
 
 const API_BASE =
   (import.meta as unknown as { env?: Record<string, string> }).env
-    ?.VITE_API_BASE_URL?.trim() || "http://127.0.0.1:8001";
+    ?.VITE_API_BASE_URL?.trim() || "http://127.0.0.1:8002";
 
-interface DemoUnlockResponse {
-  email: string;
-  extracts_used: number;
-  max_free_extracts: number;
-  remaining_free_extracts: number;
-}
-
-interface ExtractResponse {
-  status?: string;
-  source_file?: string;
-  latency_ms?: number;
-  confidence_score?: number;
-  document_type?: string;
-  demo_remaining?: number;
-  extracted_data?: {
-    producer_name?: string | null;
-    insured_name?: string | null;
-    certificate_holder?: string | null;
-    policies?: {
-      general_liability?: {
-        policy_number?: string | null;
-        expiration_date?: string | null;
-        addl_insr?: boolean;
-        subr_wvd?: boolean;
-        limits?: Record<string, string>;
-      };
-      automobile_liability?: {
-        policy_number?: string | null;
-        expiration_date?: string | null;
-        any_auto?: boolean;
-        combined_single_limit?: string | null;
-      } | null;
-      motor_truck_cargo?: {
-        policy_number?: string | null;
-        expiration_date?: string | null;
-        cargo_limit?: string | null;
-        deductible?: string | null;
-        status?: string;
-      } | null;
-    };
-  };
-  validation?: {
-    passed?: boolean;
-    violations?: Array<string | Record<string, unknown>>;
-  };
-  detail?: string;
-}
+type ThemeMode = "dark" | "light";
 
 export default function App() {
+  const [theme, setTheme] = useState<ThemeMode>(() => {
+    const saved = localStorage.getItem("credenclear_theme");
+    return saved === "light" || saved === "dark" ? saved : "dark";
+  });
+
   // 1-Free-Demo state
-  const [demoEmail, setDemoEmail] = useState("");
-  const [demoSession, setDemoSession] = useState<DemoUnlockResponse | null>(
-    null
-  );
+  const [demoSession, setDemoSession] = useState<DemoSessionInfo | null>(null);
   const [unlockLoading, setUnlockLoading] = useState(false);
   const [unlockError, setUnlockError] = useState<string | null>(null);
-
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [extractLoading, setExtractLoading] = useState(false);
   const [extractError, setExtractError] = useState<string | null>(null);
-  const [extractResult, setExtractResult] = useState<ExtractResponse | null>(
+  const [auditingFile, setAuditingFile] = useState<string | null>(null);
+
+  // Dashboard records & rules state
+  const [auditedRecords, setAuditedRecords] = useState<AuditRecord[]>([]);
+  const [inspectedRecord, setInspectedRecord] = useState<AuditRecord | null>(
     null
   );
+  const [copiedJson, setCopiedJson] = useState(false);
+  const [rules, setRules] = useState({
+    glLimit: "1000000",
+    addlInsr: true,
+    subrWvd: false,
+    workersComp: false,
+  });
 
-  // Quote form state
+  // Quote modal state
+  const [quoteModalOpen, setQuoteModalOpen] = useState(false);
   const [companyName, setCompanyName] = useState("");
   const [contactName, setContactName] = useState("");
   const [quoteEmail, setQuoteEmail] = useState("");
@@ -79,100 +58,144 @@ export default function App() {
   const [quoteError, setQuoteError] = useState<string | null>(null);
   const [quoteId, setQuoteId] = useState<number | null>(null);
 
-  async function handleUnlockDemo(e: React.FormEvent) {
-    e.preventDefault();
+  useEffect(() => {
+    localStorage.setItem("credenclear_theme", theme);
+    document.documentElement.classList.toggle("light", theme === "light");
+    document.documentElement.setAttribute("data-theme", theme);
+  }, [theme]);
+
+  async function handleUnlockDemo(email: string) {
     setUnlockError(null);
     setExtractError(null);
-
-    const trimmed = demoEmail.trim().toLowerCase();
-    if (!trimmed) {
-      setUnlockError("Please enter a work email to unlock your free demo.");
-      return;
-    }
-
     setUnlockLoading(true);
     try {
       const res = await fetch(`${API_BASE}/api/v1/demo/unlock`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: trimmed }),
+        body: JSON.stringify({ email }),
       });
       const data = await res.json();
       if (!res.ok) {
-        setUnlockError(data?.detail || "Could not unlock demo.");
+        setUnlockError(data?.detail || "Could not unlock free demo.");
         return;
       }
       setDemoSession(data);
-      if (!quoteEmail) {
-        setQuoteEmail(trimmed);
-      }
+      if (!quoteEmail) setQuoteEmail(data.email);
     } catch {
-      setUnlockError("Unable to reach the API server. Check that uvicorn is running.");
+      setUnlockError(
+        `Unable to reach API at ${API_BASE}. Check that uvicorn is running on port 8002.`
+      );
     } finally {
       setUnlockLoading(false);
     }
   }
 
-  async function handleExtractSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    setExtractError(null);
-    setExtractResult(null);
+  function parseCurrency(val?: string | number | null): number {
+    if (typeof val === "number") return val;
+    if (!val) return 0;
+    const num = Number(String(val).replace(/[^0-9.]/g, ""));
+    return Number.isFinite(num) ? num : 0;
+  }
 
+  async function handleAuditFile(file: File) {
+    setExtractError(null);
     if (!demoSession) {
-      setExtractError("Unlock your free demo with your email first.");
+      setExtractError("Unlock your 1-free-demo session with your email first.");
       return;
     }
     if (demoSession.remaining_free_extracts <= 0) {
       setExtractError(
-        "Your 1 free demo extraction has been used. Request a custom quote below to continue."
+        "Your 1 free demo extraction has been used. Request a custom quote to continue."
       );
       return;
     }
-    if (!selectedFile) {
-      setExtractError("Please choose a COI PDF file first.");
-      return;
-    }
 
-    setExtractLoading(true);
+    setAuditingFile(file.name);
     try {
       const formData = new FormData();
-      formData.append("file", selectedFile);
+      formData.append("file", file);
       formData.append("demo_email", demoSession.email);
 
       const res = await fetch(`${API_BASE}/api/extract`, {
         method: "POST",
         body: formData,
       });
-      const data: ExtractResponse = await res.json();
+      const data = await res.json();
 
       if (!res.ok) {
         if (res.status === 402) {
           setDemoSession((prev) =>
-            prev ? { ...prev, extracts_used: prev.max_free_extracts, remaining_free_extracts: 0 } : prev
+            prev
+              ? {
+                  ...prev,
+                  extracts_used: prev.max_free_extracts,
+                  remaining_free_extracts: 0,
+                }
+              : prev
           );
         }
         setExtractError(data?.detail || "COI extraction failed.");
         return;
       }
 
-      setExtractResult(data);
+      const extracted = data.extracted_data || {};
+      const gl = extracted.policies?.general_liability || {};
+      const glLimitNum = parseCurrency(
+        gl.limits?.each_occurrence || gl.each_occurrence
+      );
+      const passedBackend = data.validation?.passed ?? true;
+      const minGlRequired = Number(rules.glLimit || "1000000");
+
+      const failsThreshold =
+        (glLimitNum > 0 && glLimitNum < minGlRequired) ||
+        (rules.addlInsr && !gl.addl_insr) ||
+        (rules.subrWvd && !gl.subr_wvd) ||
+        (rules.workersComp && !extracted.policies?.workers_compensation);
+
+      const compliance_status =
+        !passedBackend || failsThreshold
+          ? glLimitNum === 0 && !passedBackend
+            ? "NON_COMPLIANT"
+            : "FLAGGED_FOR_REVIEW"
+          : "COMPLIANT";
+
+      const newRecord: AuditRecord = {
+        ...(data as AuditRecord),
+        filename: file.name,
+        file_name: file.name,
+        insured_name: extracted.insured_name || file.name,
+        producer_name: extracted.producer_name || "N/A",
+        gl_limit: glLimitNum,
+        gl_expiration_date: gl.expiration_date || undefined,
+        has_additional_insured: Boolean(gl.addl_insr),
+        confidence_score:
+          typeof data.confidence_score === "number"
+            ? data.confidence_score
+            : 0.96,
+        compliance_status,
+      };
+
+      setAuditedRecords((prev) => [newRecord, ...prev]);
+      setInspectedRecord(newRecord);
+
       setDemoSession((prev) => {
         if (!prev) return prev;
         const remaining =
           typeof data.demo_remaining === "number"
             ? data.demo_remaining
             : Math.max(0, prev.remaining_free_extracts - 1);
-        const used = prev.max_free_extracts - remaining;
         return {
           ...prev,
-          extracts_used: used,
+          extracts_used: prev.max_free_extracts - remaining,
           remaining_free_extracts: remaining,
         };
       });
     } catch {
-      setExtractError("Network error while uploading the PDF.");
+      setExtractError(
+        `Network error reaching ${API_BASE}/api/extract. Verify the backend is running.`
+      );
     } finally {
-      setExtractLoading(false);
+      setAuditingFile(null);
     }
   }
 
@@ -182,7 +205,7 @@ export default function App() {
     setQuoteId(null);
 
     if (!companyName.trim() || !contactName.trim() || !quoteEmail.trim()) {
-      setQuoteError("Company name, contact name, and email are required.");
+      setQuoteError("Company name, contact name, and work email are required.");
       return;
     }
 
@@ -195,7 +218,7 @@ export default function App() {
           company_name: companyName.trim(),
           contact_name: contactName.trim(),
           email: quoteEmail.trim().toLowerCase(),
-          estimated_monthly_cois: monthlyCois.trim() || "100–500 COIs / mo",
+          estimated_monthly_cois: monthlyCois,
           tms_system: tmsSystem.trim() || null,
           notes: notes.trim() || null,
         }),
@@ -211,522 +234,346 @@ export default function App() {
       setTmsSystem("");
       setNotes("");
     } catch {
-      setQuoteError("Unable to submit quote request right now.");
+      setQuoteError("Unable to reach the server to save your quote request.");
     } finally {
       setQuoteLoading(false);
     }
   }
 
-  const remaining = demoSession?.remaining_free_extracts ?? 1;
-  const gl = extractResult?.extracted_data?.policies?.general_liability;
-  const al = extractResult?.extracted_data?.policies?.automobile_liability;
-  const cargo = extractResult?.extracted_data?.policies?.motor_truck_cargo;
+  const isLight = theme === "light";
+  const remainingFreeExtracts = demoSession?.remaining_free_extracts ?? 1;
 
   return (
     <div
-      style={{
-        fontFamily:
-          'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
-        backgroundColor: "#f8fafc",
-        color: "#0f172a",
-        minHeight: "100vh",
-      }}
+      className={`min-h-screen transition-colors duration-200 ${
+        isLight ? "bg-slate-100 text-slate-900" : "bg-slate-950 text-slate-100"
+      }`}
     >
-      {/* Top Nav */}
+      {/* Top Enterprise Navbar */}
       <header
-        style={{
-          backgroundColor: "#ffffff",
-          borderBottom: "1px solid #e2e8f0",
-          padding: "16px 24px",
-        }}
+        className={`sticky top-0 z-30 border-b backdrop-blur-md ${
+          isLight
+            ? "bg-white/90 border-slate-200"
+            : "bg-slate-950/90 border-slate-800"
+        }`}
       >
-        <div
-          style={{
-            maxWidth: 1120,
-            margin: "0 auto",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 16,
-            flexWrap: "wrap",
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <span
-              style={{
-                display: "inline-block",
-                width: 10,
-                height: 10,
-                borderRadius: "50%",
-                backgroundColor: "#0284c7",
-              }}
-            />
-            <strong style={{ fontSize: 18, letterSpacing: "-0.01em" }}>
-              CredenClear
-            </strong>
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-md shadow-blue-600/25">
+              <ShieldCheck className="w-5 h-5" />
+            </div>
+            <div>
+              <span className="font-bold text-base tracking-tight block leading-none">
+                CredenClear
+              </span>
+              <span className="text-[11px] text-slate-400 font-medium">
+                COI Extraction &amp; Carrier Compliance Workbench
+              </span>
+            </div>
           </div>
-          <nav style={{ display: "flex", alignItems: "center", gap: 20, fontSize: 14 }}>
-            <a href="#how-it-works" style={{ color: "#334155", textDecoration: "none" }}>
-              How It Works
-            </a>
-            <a href="#free-demo" style={{ color: "#334155", textDecoration: "none" }}>
-              1-Free-Demo
-            </a>
-            <a
-              href="#request-quote"
-              style={{
-                backgroundColor: "#0f172a",
-                color: "#ffffff",
-                padding: "8px 14px",
-                borderRadius: 8,
-                textDecoration: "none",
-                fontWeight: 600,
-              }}
+
+          <div className="flex items-center gap-2.5">
+            {auditingFile && (
+              <span className="text-xs px-3 py-1.5 rounded-full bg-blue-500/15 text-blue-400 border border-blue-500/25 font-medium animate-pulse">
+                Auditing {auditingFile}...
+              </span>
+            )}
+
+            <span
+              className={`hidden md:inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full border ${
+                isLight
+                  ? "bg-slate-50 border-slate-200 text-slate-600"
+                  : "bg-slate-900 border-slate-800 text-slate-400"
+              }`}
             >
-              Get a Quote
-            </a>
-          </nav>
+              <span className="w-2 h-2 rounded-full bg-emerald-400" />
+              {API_BASE.replace(/^https?:\/\//, "")}
+            </span>
+
+            <button
+              type="button"
+              onClick={() => setTheme(isLight ? "dark" : "light")}
+              aria-label="Toggle Light or Dark Theme"
+              className={`px-3 py-2 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                isLight
+                  ? "bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-800"
+                  : "bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-200"
+              }`}
+            >
+              {isLight ? (
+                <>
+                  <Moon className="w-3.5 h-3.5" /> Dark
+                </>
+              ) : (
+                <>
+                  <Sun className="w-3.5 h-3.5" /> Light
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setQuoteModalOpen(true)}
+              className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold shadow-md shadow-blue-600/20 transition-colors cursor-pointer"
+            >
+              Request Quote &amp; TMS Sync
+            </button>
+          </div>
         </div>
       </header>
 
-      <main style={{ maxWidth: 1120, margin: "0 auto", padding: "48px 24px 72px" }}>
-        {/* Hero */}
-        <section style={{ maxWidth: 760, marginBottom: 48 }}>
-          <div
-            style={{
-              display: "inline-block",
-              backgroundColor: "#e0f2fe",
-              color: "#0369a1",
-              fontSize: 12,
-              fontWeight: 700,
-              padding: "4px 10px",
-              borderRadius: 999,
-              marginBottom: 14,
-            }}
-          >
-            FREIGHT &amp; CARRIER COMPLIANCE AUTOMATION
-          </div>
-          <h1
-            style={{
-              fontSize: "clamp(2rem, 4vw, 3rem)",
-              lineHeight: 1.12,
-              margin: "0 0 16px",
-              letterSpacing: "-0.02em",
-            }}
-          >
-            Automate COI collection, compliance checks, and TMS updates.
-          </h1>
-          <p style={{ fontSize: 17, lineHeight: 1.6, color: "#475569", margin: 0 }}>
-            Ingest carrier onboarding events, request certificates naming your
-            company as Certificate Holder, extract and validate coverage from
-            incoming PDFs, and push approved records straight into your
-            customer&apos;s TMS.
-          </p>
-        </section>
-
-        {/* Workflow Strip */}
-        <section
-          id="how-it-works"
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
-            gap: 16,
-            marginBottom: 48,
+      {/* Main Dashboard Workbench */}
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-8">
+        <DashboardTab
+          auditedRecords={auditedRecords}
+          onAuditFile={handleAuditFile}
+          onClearTable={() => {
+            setAuditedRecords([]);
+            setInspectedRecord(null);
           }}
+          onInspectRecord={(record) => setInspectedRecord(record)}
+          rules={rules}
+          setRules={setRules}
+          theme={theme}
+          demoSession={demoSession}
+          remainingFreeExtracts={remainingFreeExtracts}
+          unlockLoading={unlockLoading}
+          unlockError={unlockError}
+          extractError={extractError}
+          onUnlockDemo={handleUnlockDemo}
+          onOpenQuoteModal={() => setQuoteModalOpen(true)}
+        />
+      </main>
+
+      {/* Extraction Inspector Modal */}
+      {inspectedRecord && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4"
         >
-          {[
-            {
-              step: "01",
-              title: "Onboarding Intake",
-              desc: "Capture carrier events idempotently from onboarding webhooks and queue broker COI requests.",
-            },
-            {
-              step: "02",
-              title: "PDF Extraction & Rules",
-              desc: "Parse ACORD 25 and cargo coverages, verify limits and endorsements, and flag exceptions.",
-            },
-            {
-              step: "03",
-              title: "1-Way TMS Push",
-              desc: "Send validated carrier insurance data and audit logs directly to the customer's TMS webhook.",
-            },
-          ].map((item) => (
+          <div
+            className={`w-full max-w-3xl max-h-[88vh] overflow-hidden rounded-2xl border shadow-2xl flex flex-col ${
+              isLight
+                ? "bg-white border-slate-200 text-slate-900"
+                : "bg-slate-900 border-slate-800 text-slate-100"
+            }`}
+          >
             <div
-              key={item.step}
-              style={{
-                backgroundColor: "#ffffff",
-                border: "1px solid #e2e8f0",
-                borderRadius: 12,
-                padding: 20,
-              }}
+              className={`px-6 py-4 border-b flex items-center justify-between gap-4 ${
+                isLight ? "border-slate-200" : "border-slate-800"
+              }`}
             >
-              <div style={{ fontSize: 12, fontWeight: 700, color: "#0284c7", marginBottom: 6 }}>
-                STEP {item.step}
+              <div className="flex items-center gap-2.5">
+                <FileCode2 className="w-5 h-5 text-blue-400" />
+                <div>
+                  <h3 className="text-sm font-bold">
+                    {inspectedRecord.insured_name || inspectedRecord.filename}
+                  </h3>
+                  <p className="text-xs text-slate-400">
+                    {inspectedRecord.filename} · Confidence{" "}
+                    {((inspectedRecord.confidence_score || 0) * 100).toFixed(1)}%
+                  </p>
+                </div>
               </div>
-              <h2 style={{ fontSize: 16, margin: "0 0 8px" }}>{item.title}</h2>
-              <p style={{ fontSize: 14, color: "#475569", lineHeight: 1.5, margin: 0 }}>
-                {item.desc}
-              </p>
-            </div>
-          ))}
-        </section>
 
-        {/* 1-Free-Demo + Quote Grid */}
-        <section
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))",
-            gap: 28,
-            alignItems: "start",
-          }}
-        >
-          {/* 1-Free-Demo Card */}
-          <div
-            id="free-demo"
-            style={{
-              backgroundColor: "#ffffff",
-              border: "1px solid #cbd5e1",
-              borderRadius: 14,
-              padding: 24,
-              boxShadow: "0 4px 16px rgba(15, 23, 42, 0.04)",
-            }}
-          >
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                gap: 8,
-                marginBottom: 8,
-              }}
-            >
-              <h2 style={{ fontSize: 20, margin: 0 }}>1-Free-Demo COI Check</h2>
-              <span
-                style={{
-                  fontSize: 12,
-                  fontWeight: 700,
-                  padding: "4px 10px",
-                  borderRadius: 999,
-                  backgroundColor: remaining > 0 ? "#dcfce7" : "#fee2e2",
-                  color: remaining > 0 ? "#166534" : "#991b1b",
-                }}
-              >
-                {remaining} free left
-              </span>
-            </div>
-            <p style={{ fontSize: 14, color: "#475569", margin: "0 0 18px" }}>
-              Enter your work email to unlock 1 free live COI PDF extraction and
-              compliance check.
-            </p>
-
-            {/* Step A: Email Gate */}
-            <form onSubmit={handleUnlockDemo} style={{ marginBottom: 20 }}>
-              <label
-                htmlFor="demo-email"
-                style={{ display: "block", fontSize: 13, fontWeight: 600, marginBottom: 6 }}
-              >
-                Work Email
-              </label>
-              <div style={{ display: "flex", gap: 8 }}>
-                <input
-                  id="demo-email"
-                  type="email"
-                  required
-                  placeholder="you@freightcompany.com"
-                  value={demoEmail}
-                  onChange={(e) => setDemoEmail(e.target.value)}
-                  style={{
-                    flex: 1,
-                    padding: "10px 12px",
-                    borderRadius: 8,
-                    border: "1px solid #cbd5e1",
-                    fontSize: 14,
-                  }}
-                />
+              <div className="flex items-center gap-2">
                 <button
-                  type="submit"
-                  disabled={unlockLoading}
-                  style={{
-                    padding: "10px 16px",
-                    borderRadius: 8,
-                    border: "none",
-                    backgroundColor: "#0284c7",
-                    color: "#ffffff",
-                    fontWeight: 600,
-                    fontSize: 14,
-                    cursor: "pointer",
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(
+                      JSON.stringify(inspectedRecord, null, 2)
+                    );
+                    setCopiedJson(true);
+                    setTimeout(() => setCopiedJson(false), 1800);
                   }}
+                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                 >
-                  {unlockLoading ? "Checking..." : "Unlock Demo"}
+                  {copiedJson ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-400" /> Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" /> Copy JSON
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInspectedRecord(null)}
+                  className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
                 </button>
               </div>
-              {unlockError && (
-                <p style={{ color: "#b91c1c", fontSize: 13, margin: "8px 0 0" }}>
-                  {unlockError}
-                </p>
-              )}
-              {demoSession && (
-                <p style={{ color: "#15803d", fontSize: 13, margin: "8px 0 0" }}>
-                  Unlocked for <strong>{demoSession.email}</strong> (
-                  {demoSession.extracts_used}/{demoSession.max_free_extracts} used).
-                </p>
-              )}
-            </form>
+            </div>
 
-            {/* Step B: PDF Upload */}
-            <form onSubmit={handleExtractSubmit}>
-              <label
-                htmlFor="coi-pdf"
-                style={{ display: "block", fontSize: 13, fontWeight: 600, marginBottom: 6 }}
-              >
-                Upload COI (PDF)
-              </label>
-              <input
-                id="coi-pdf"
-                type="file"
-                accept="application/pdf,.pdf"
-                disabled={!demoSession || remaining <= 0 || extractLoading}
-                onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
-                style={{
-                  display: "block",
-                  width: "100%",
-                  marginBottom: 12,
-                  fontSize: 13,
-                }}
-              />
-              <button
-                type="submit"
-                disabled={!demoSession || remaining <= 0 || !selectedFile || extractLoading}
-                style={{
-                  width: "100%",
-                  padding: "11px 16px",
-                  borderRadius: 8,
-                  border: "none",
-                  backgroundColor:
-                    !demoSession || remaining <= 0 || !selectedFile ? "#94a3b8" : "#0f172a",
-                  color: "#ffffff",
-                  fontWeight: 600,
-                  fontSize: 14,
-                  cursor:
-                    !demoSession || remaining <= 0 || !selectedFile ? "not-allowed" : "pointer",
-                }}
-              >
-                {extractLoading ? "Extracting & Validating..." : "Run Free COI Extraction"}
-              </button>
-
-              {extractError && (
+            <div className="p-6 overflow-y-auto space-y-5 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div
-                  style={{
-                    marginTop: 12,
-                    padding: 12,
-                    borderRadius: 8,
-                    backgroundColor: "#fef2f2",
-                    border: "1px solid #fecaca",
-                    color: "#991b1b",
-                    fontSize: 13,
-                  }}
+                  className={`p-3.5 rounded-xl border ${
+                    isLight
+                      ? "bg-slate-50 border-slate-200"
+                      : "bg-slate-950/60 border-slate-800"
+                  }`}
                 >
-                  {extractError}{" "}
-                  <a href="#request-quote" style={{ color: "#991b1b", fontWeight: 700 }}>
-                    Request a quote →
-                  </a>
+                  <span className="text-slate-400 block mb-1">Insured</span>
+                  <strong className="text-sm">
+                    {inspectedRecord.insured_name || "N/A"}
+                  </strong>
                 </div>
-              )}
-            </form>
-
-            {/* Extraction Result */}
-            {extractResult && (
-              <div
-                style={{
-                  marginTop: 18,
-                  padding: 14,
-                  borderRadius: 10,
-                  backgroundColor: "#f8fafc",
-                  border: "1px solid #e2e8f0",
-                  fontSize: 13,
-                }}
-              >
                 <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    marginBottom: 8,
-                  }}
+                  className={`p-3.5 rounded-xl border ${
+                    isLight
+                      ? "bg-slate-50 border-slate-200"
+                      : "bg-slate-950/60 border-slate-800"
+                  }`}
                 >
-                  <strong>Extraction Summary</strong>
-                  <span
-                    style={{
-                      fontWeight: 700,
-                      color: extractResult.validation?.passed ? "#15803d" : "#b45309",
-                    }}
-                  >
-                    {extractResult.validation?.passed ? "COMPLIANT" : "REVIEW NEEDED"}
+                  <span className="text-slate-400 block mb-1">Producer</span>
+                  <strong className="text-sm">
+                    {inspectedRecord.producer_name || "N/A"}
+                  </strong>
+                </div>
+                <div
+                  className={`p-3.5 rounded-xl border ${
+                    isLight
+                      ? "bg-slate-50 border-slate-200"
+                      : "bg-slate-950/60 border-slate-800"
+                  }`}
+                >
+                  <span className="text-slate-400 block mb-1">
+                    Audit Verdict
                   </span>
-                </div>
-                <div style={{ display: "grid", gap: 4, color: "#334155" }}>
-                  <div>
-                    <strong>Insured:</strong>{" "}
-                    {extractResult.extracted_data?.insured_name || "—"}
-                  </div>
-                  <div>
-                    <strong>Producer:</strong>{" "}
-                    {extractResult.extracted_data?.producer_name || "—"}
-                  </div>
-                  <div>
-                    <strong>GL Occurrence / Exp:</strong>{" "}
-                    {gl?.limits?.each_occurrence || "—"} ·{" "}
-                    {gl?.expiration_date || "—"}
-                  </div>
-                  {al && (
-                    <div>
-                      <strong>Auto Liability:</strong>{" "}
-                      {al.combined_single_limit || "—"} (Exp:{" "}
-                      {al.expiration_date || "—"})
-                    </div>
-                  )}
-                  {cargo && (
-                    <div>
-                      <strong>Motor Truck Cargo:</strong>{" "}
-                      {cargo.cargo_limit || "—"} (Exp:{" "}
-                      {cargo.expiration_date || "—"})
-                    </div>
-                  )}
+                  <strong className="text-sm inline-flex items-center gap-1.5">
+                    {inspectedRecord.compliance_status === "COMPLIANT" ? (
+                      <>
+                        <CheckCircle2 className="w-4 h-4 text-emerald-400" />{" "}
+                        COMPLIANT
+                      </>
+                    ) : (
+                      <>
+                        <AlertTriangle className="w-4 h-4 text-amber-400" />{" "}
+                        {inspectedRecord.compliance_status}
+                      </>
+                    )}
+                  </strong>
                 </div>
               </div>
-            )}
-          </div>
 
-          {/* Quote / Onboarding Request Form */}
+              <div>
+                <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
+                  Extracted Payload &amp; Policy Details
+                </h4>
+                <pre
+                  className={`p-4 rounded-xl border overflow-x-auto text-[11px] leading-relaxed ${
+                    isLight
+                      ? "bg-slate-50 border-slate-200 text-slate-800"
+                      : "bg-slate-950 border-slate-800 text-slate-200"
+                  }`}
+                >
+                  {JSON.stringify(inspectedRecord, null, 2)}
+                </pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Quote Request Modal */}
+      {quoteModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4"
+        >
           <div
-            id="request-quote"
-            style={{
-              backgroundColor: "#ffffff",
-              border: "1px solid #e2e8f0",
-              borderRadius: 14,
-              padding: 24,
-              boxShadow: "0 4px 16px rgba(15, 23, 42, 0.04)",
-            }}
+            className={`w-full max-w-lg rounded-2xl border p-6 shadow-2xl ${
+              isLight
+                ? "bg-white border-slate-200 text-slate-900"
+                : "bg-slate-900 border-slate-800 text-slate-100"
+            }`}
           >
-            <h2 style={{ fontSize: 20, margin: "0 0 8px" }}>
-              Request Custom Quote &amp; TMS Setup
-            </h2>
-            <p style={{ fontSize: 14, color: "#475569", margin: "0 0 18px" }}>
-              Need ongoing automated COI collection, broker outreach, and 1-way
-              TMS webhook sync? Tell us about your operation.
+            <div className="flex items-center justify-between mb-2">
+              <h2 className="text-base font-bold">
+                Request Custom Quote &amp; TMS Setup
+              </h2>
+              <button
+                type="button"
+                onClick={() => setQuoteModalOpen(false)}
+                className="p-1 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-400 mb-4">
+              Automate broker COI collection, compliance rule checks, and 1-way
+              TMS webhook sync for your carrier onboarding workflow.
             </p>
 
-            <form onSubmit={handleQuoteSubmit} style={{ display: "grid", gap: 12 }}>
+            <form onSubmit={handleQuoteSubmit} className="space-y-3 text-xs">
               <div>
-                <label
-                  htmlFor="quote-company"
-                  style={{ display: "block", fontSize: 13, fontWeight: 600, marginBottom: 4 }}
-                >
-                  Company Name *
-                </label>
+                <label className="block font-semibold mb-1">Company Name *</label>
                 <input
-                  id="quote-company"
                   type="text"
                   required
                   placeholder="Northstar Freight Lines"
                   value={companyName}
                   onChange={(e) => setCompanyName(e.target.value)}
-                  style={{
-                    width: "100%",
-                    boxSizing: "border-box",
-                    padding: "9px 12px",
-                    borderRadius: 8,
-                    border: "1px solid #cbd5e1",
-                    fontSize: 14,
-                  }}
+                  className={`w-full rounded-xl border px-3 py-2 focus:outline-none focus:border-blue-500 ${
+                    isLight
+                      ? "bg-slate-50 border-slate-300 text-slate-900"
+                      : "bg-slate-950 border-slate-800 text-white"
+                  }`}
                 />
               </div>
 
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))",
-                  gap: 12,
-                }}
-              >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label
-                    htmlFor="quote-contact"
-                    style={{ display: "block", fontSize: 13, fontWeight: 600, marginBottom: 4 }}
-                  >
-                    Your Name *
-                  </label>
+                  <label className="block font-semibold mb-1">Your Name *</label>
                   <input
-                    id="quote-contact"
                     type="text"
                     required
                     placeholder="Alex Rivera"
                     value={contactName}
                     onChange={(e) => setContactName(e.target.value)}
-                    style={{
-                      width: "100%",
-                      boxSizing: "border-box",
-                      padding: "9px 12px",
-                      borderRadius: 8,
-                      border: "1px solid #cbd5e1",
-                      fontSize: 14,
-                    }}
+                    className={`w-full rounded-xl border px-3 py-2 focus:outline-none focus:border-blue-500 ${
+                      isLight
+                        ? "bg-slate-50 border-slate-300 text-slate-900"
+                        : "bg-slate-950 border-slate-800 text-white"
+                    }`}
                   />
                 </div>
-
                 <div>
-                  <label
-                    htmlFor="quote-email"
-                    style={{ display: "block", fontSize: 13, fontWeight: 600, marginBottom: 4 }}
-                  >
-                    Work Email *
-                  </label>
+                  <label className="block font-semibold mb-1">Work Email *</label>
                   <input
-                    id="quote-email"
                     type="email"
                     required
-                    placeholder="alex@northstarfreight.com"
+                    placeholder="alex@company.com"
                     value={quoteEmail}
                     onChange={(e) => setQuoteEmail(e.target.value)}
-                    style={{
-                      width: "100%",
-                      boxSizing: "border-box",
-                      padding: "9px 12px",
-                      borderRadius: 8,
-                      border: "1px solid #cbd5e1",
-                      fontSize: 14,
-                    }}
+                    className={`w-full rounded-xl border px-3 py-2 focus:outline-none focus:border-blue-500 ${
+                      isLight
+                        ? "bg-slate-50 border-slate-300 text-slate-900"
+                        : "bg-slate-950 border-slate-800 text-white"
+                    }`}
                   />
                 </div>
               </div>
 
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))",
-                  gap: 12,
-                }}
-              >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label
-                    htmlFor="quote-volume"
-                    style={{ display: "block", fontSize: 13, fontWeight: 600, marginBottom: 4 }}
-                  >
-                    Estimated Monthly COIs
+                  <label className="block font-semibold mb-1">
+                    Monthly COI Volume
                   </label>
                   <select
-                    id="quote-volume"
                     value={monthlyCois}
                     onChange={(e) => setMonthlyCois(e.target.value)}
-                    style={{
-                      width: "100%",
-                      boxSizing: "border-box",
-                      padding: "9px 12px",
-                      borderRadius: 8,
-                      border: "1px solid #cbd5e1",
-                      fontSize: 14,
-                      backgroundColor: "#ffffff",
-                    }}
+                    className={`w-full rounded-xl border px-3 py-2 focus:outline-none focus:border-blue-500 ${
+                      isLight
+                        ? "bg-slate-50 border-slate-300 text-slate-900"
+                        : "bg-slate-950 border-slate-800 text-white"
+                    }`}
                   >
                     <option value="Under 100 COIs / mo">Under 100 COIs / mo</option>
                     <option value="100–500 COIs / mo">100–500 COIs / mo</option>
@@ -734,97 +581,62 @@ export default function App() {
                     <option value="2,500+ COIs / mo">2,500+ COIs / mo</option>
                   </select>
                 </div>
-
                 <div>
-                  <label
-                    htmlFor="quote-tms"
-                    style={{ display: "block", fontSize: 13, fontWeight: 600, marginBottom: 4 }}
-                  >
+                  <label className="block font-semibold mb-1">
                     TMS / Onboarding System
                   </label>
                   <input
-                    id="quote-tms"
                     type="text"
-                    placeholder="McLeod, Tai, Highway, Custom"
+                    placeholder="McLeod, Tai, Highway..."
                     value={tmsSystem}
                     onChange={(e) => setTmsSystem(e.target.value)}
-                    style={{
-                      width: "100%",
-                      boxSizing: "border-box",
-                      padding: "9px 12px",
-                      borderRadius: 8,
-                      border: "1px solid #cbd5e1",
-                      fontSize: 14,
-                    }}
+                    className={`w-full rounded-xl border px-3 py-2 focus:outline-none focus:border-blue-500 ${
+                      isLight
+                        ? "bg-slate-50 border-slate-300 text-slate-900"
+                        : "bg-slate-950 border-slate-800 text-white"
+                    }`}
                   />
                 </div>
               </div>
 
               <div>
-                <label
-                  htmlFor="quote-notes"
-                  style={{ display: "block", fontSize: 13, fontWeight: 600, marginBottom: 4 }}
-                >
-                  Compliance Rules or Notes
+                <label className="block font-semibold mb-1">
+                  Compliance Rules / Notes
                 </label>
                 <textarea
-                  id="quote-notes"
                   rows={3}
-                  placeholder="Minimum GL limits, additional insured wording, Canadian NSC/DOT needs..."
+                  placeholder="Minimum GL/Cargo limits, Certificate Holder wording, Canadian NSC..."
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
-                  style={{
-                    width: "100%",
-                    boxSizing: "border-box",
-                    padding: "9px 12px",
-                    borderRadius: 8,
-                    border: "1px solid #cbd5e1",
-                    fontSize: 14,
-                    resize: "vertical",
-                  }}
+                  className={`w-full rounded-xl border px-3 py-2 focus:outline-none focus:border-blue-500 ${
+                    isLight
+                      ? "bg-slate-50 border-slate-300 text-slate-900"
+                      : "bg-slate-950 border-slate-800 text-white"
+                  }`}
                 />
               </div>
 
               <button
                 type="submit"
                 disabled={quoteLoading}
-                style={{
-                  marginTop: 4,
-                  padding: "11px 16px",
-                  borderRadius: 8,
-                  border: "none",
-                  backgroundColor: "#0f172a",
-                  color: "#ffffff",
-                  fontWeight: 600,
-                  fontSize: 14,
-                  cursor: "pointer",
-                }}
+                className="w-full py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
+                <Send className="w-3.5 h-3.5" />
                 {quoteLoading ? "Submitting..." : "Submit Quote Request"}
               </button>
 
               {quoteError && (
-                <p style={{ color: "#b91c1c", fontSize: 13, margin: 0 }}>{quoteError}</p>
+                <p className="text-rose-400 font-medium">{quoteError}</p>
               )}
               {quoteId !== null && (
-                <div
-                  style={{
-                    padding: 12,
-                    borderRadius: 8,
-                    backgroundColor: "#f0fdf4",
-                    border: "1px solid #bbf7d0",
-                    color: "#166534",
-                    fontSize: 13,
-                    fontWeight: 600,
-                  }}
-                >
-                  Quote request #{quoteId} received. We'll follow up shortly.
+                <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-emerald-400 font-semibold">
+                  Quote request #{quoteId} received. Our team will reach out shortly.
                 </div>
               )}
             </form>
           </div>
-        </section>
-      </main>
+        </div>
+      )}
     </div>
   );
 }
