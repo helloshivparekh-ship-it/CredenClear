@@ -20,6 +20,16 @@ const API_BASE =
 
 type ThemeMode = "dark" | "light";
 
+const cleanText = (val?: unknown): string => {
+  if (val === null || val === undefined) return "—";
+  return (
+    String(val)
+      .replace(/[\r\n]+/g, " · ")
+      .replace(/\s{2,}/g, " ")
+      .trim() || "—"
+  );
+};
+
 export default function App() {
   const [theme, setTheme] = useState<ThemeMode>(() => {
     const saved = localStorage.getItem("credenclear_theme");
@@ -38,6 +48,7 @@ export default function App() {
   const [inspectedRecord, setInspectedRecord] = useState<AuditRecord | null>(
     null
   );
+  const [showRawJson, setShowRawJson] = useState(false);
   const [copiedJson, setCopiedJson] = useState(false);
   const [rules, setRules] = useState({
     glLimit: "1000000",
@@ -163,8 +174,8 @@ export default function App() {
         ...(data as AuditRecord),
         filename: file.name,
         file_name: file.name,
-        insured_name: extracted.insured_name || file.name,
-        producer_name: extracted.producer_name || "N/A",
+        insured_name: cleanText(extracted.insured_name || file.name),
+        producer_name: cleanText(extracted.producer_name || "N/A"),
         gl_limit: glLimitNum,
         gl_expiration_date: gl.expiration_date || undefined,
         has_additional_insured: Boolean(gl.addl_insr),
@@ -176,6 +187,7 @@ export default function App() {
       };
 
       setAuditedRecords((prev) => [newRecord, ...prev]);
+      setShowRawJson(false);
       setInspectedRecord(newRecord);
 
       setDemoSession((prev) => {
@@ -243,13 +255,223 @@ export default function App() {
   const isLight = theme === "light";
   const remainingFreeExtracts = demoSession?.remaining_free_extracts ?? 1;
 
+  const renderInspectorBody = (rec: AuditRecord) => {
+    if (showRawJson) {
+      return (
+        <div className="p-6 overflow-y-auto">
+          <pre
+            className={`p-4 rounded-xl border overflow-x-auto text-[11px] leading-relaxed ${
+              isLight
+                ? "bg-slate-50 border-slate-200 text-slate-800"
+                : "bg-slate-950 border-slate-800 text-slate-200"
+            }`}
+          >
+            {JSON.stringify(rec, null, 2)}
+          </pre>
+        </div>
+      );
+    }
+
+    const raw = rec as unknown as Record<string, unknown>;
+    const extracted = (raw.extracted_data || raw) as Record<string, unknown>;
+    const policies = (extracted.policies || {}) as Record<string, unknown>;
+    const gl = (policies.general_liability || null) as Record<
+      string,
+      unknown
+    > | null;
+    const al = (policies.automobile_liability || null) as Record<
+      string,
+      unknown
+    > | null;
+    const cargo = (policies.motor_truck_cargo || null) as Record<
+      string,
+      unknown
+    > | null;
+    const wc = (policies.workers_compensation || null) as Record<
+      string,
+      unknown
+    > | null;
+    const umbrella = (policies.umbrella_excess || null) as Record<
+      string,
+      unknown
+    > | null;
+    const glLimits = (gl?.limits || {}) as Record<string, unknown>;
+    const validation = (raw.validation || {}) as Record<string, unknown>;
+    const violations = Array.isArray(validation.violations)
+      ? validation.violations
+      : [];
+
+    const rows = [
+      {
+        line: "General Liability",
+        policyNo: cleanText(gl?.policy_number),
+        limits:
+          glLimits.each_occurrence || glLimits.general_aggregate
+            ? `Each Occ: ${cleanText(glLimits.each_occurrence)} · Agg: ${cleanText(glLimits.general_aggregate)}`
+            : cleanText(gl?.each_occurrence),
+        dates: `${cleanText(gl?.effective_date)} → ${cleanText(gl?.expiration_date)}`,
+        flags: `${gl?.addl_insr ? "Add'l Insr: Yes" : "Add'l Insr: No"} · ${gl?.subr_wvd ? "Subr Wvd: Yes" : "Subr Wvd: No"}`,
+      },
+      {
+        line: "Auto Liability",
+        policyNo: cleanText(al?.policy_number),
+        limits: cleanText(al?.combined_single_limit),
+        dates: `${cleanText(al?.effective_date)} → ${cleanText(al?.expiration_date)}`,
+        flags: al?.any_auto ? "Any Auto: Yes" : "Scheduled / N/A",
+      },
+      {
+        line: "Motor Truck Cargo",
+        policyNo: cleanText(cargo?.policy_number),
+        limits: cargo?.cargo_limit
+          ? `${cleanText(cargo.cargo_limit)} (Ded: ${cleanText(cargo.deductible)})`
+          : "—",
+        dates: `Exp: ${cleanText(cargo?.expiration_date)}`,
+        flags: cleanText(cargo?.status),
+      },
+      {
+        line: "Umbrella / Excess",
+        policyNo: cleanText(umbrella?.policy_number),
+        limits: cleanText(umbrella?.each_occurrence),
+        dates: `Exp: ${cleanText(umbrella?.expiration_date)}`,
+        flags: umbrella ? "Excess" : "—",
+      },
+      {
+        line: "Workers' Comp",
+        policyNo: cleanText(wc?.policy_number),
+        limits: cleanText(wc?.each_accident),
+        dates: `Exp: ${cleanText(wc?.expiration_date)}`,
+        flags: wc ? "Statutory" : "—",
+      },
+    ];
+
+    return (
+      <div className="p-6 overflow-y-auto space-y-5 text-xs">
+        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+          <div
+            className={`p-3.5 rounded-xl border ${
+              isLight
+                ? "bg-slate-50 border-slate-200"
+                : "bg-slate-950/60 border-slate-800"
+            }`}
+          >
+            <span className="text-slate-400 block mb-1">Insured</span>
+            <strong className="text-xs leading-snug block">
+              {cleanText(extracted.insured_name ?? rec.insured_name)}
+            </strong>
+          </div>
+          <div
+            className={`p-3.5 rounded-xl border ${
+              isLight
+                ? "bg-slate-50 border-slate-200"
+                : "bg-slate-950/60 border-slate-800"
+            }`}
+          >
+            <span className="text-slate-400 block mb-1">Producer</span>
+            <strong className="text-xs leading-snug block">
+              {cleanText(extracted.producer_name ?? rec.producer_name)}
+            </strong>
+          </div>
+          <div
+            className={`p-3.5 rounded-xl border ${
+              isLight
+                ? "bg-slate-50 border-slate-200"
+                : "bg-slate-950/60 border-slate-800"
+            }`}
+          >
+            <span className="text-slate-400 block mb-1">
+              Document &amp; Latency
+            </span>
+            <strong className="text-xs leading-snug block">
+              {cleanText(raw.document_type)} · {cleanText(raw.latency_ms)} ms
+            </strong>
+          </div>
+          <div
+            className={`p-3.5 rounded-xl border ${
+              isLight
+                ? "bg-slate-50 border-slate-200"
+                : "bg-slate-950/60 border-slate-800"
+            }`}
+          >
+            <span className="text-slate-400 block mb-1">Compliance Verdict</span>
+            <strong className="text-xs leading-snug inline-flex items-center gap-1.5">
+              {rec.compliance_status === "COMPLIANT" ? (
+                <>
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />{" "}
+                  COMPLIANT
+                </>
+              ) : (
+                <>
+                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />{" "}
+                  {cleanText(rec.compliance_status)}
+                </>
+              )}
+            </strong>
+          </div>
+        </div>
+
+        <div
+          className={`rounded-xl border overflow-x-auto ${
+            isLight ? "border-slate-200" : "border-slate-800"
+          }`}
+        >
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr
+                className={`border-b text-[11px] uppercase tracking-wider ${
+                  isLight
+                    ? "bg-slate-50 border-slate-200 text-slate-500"
+                    : "bg-slate-950/70 border-slate-800 text-slate-400"
+                }`}
+              >
+                <th className="py-2.5 px-3.5">Coverage</th>
+                <th className="py-2.5 px-3.5">Policy #</th>
+                <th className="py-2.5 px-3.5">Limits</th>
+                <th className="py-2.5 px-3.5">Dates</th>
+                <th className="py-2.5 px-3.5">Endorsements</th>
+              </tr>
+            </thead>
+            <tbody
+              className={`divide-y ${
+                isLight ? "divide-slate-200" : "divide-slate-800/70"
+              }`}
+            >
+              {rows.map((r) => (
+                <tr key={r.line}>
+                  <td className="py-2.5 px-3.5 font-semibold">{r.line}</td>
+                  <td className="py-2.5 px-3.5 font-mono">{r.policyNo}</td>
+                  <td className="py-2.5 px-3.5">{r.limits}</td>
+                  <td className="py-2.5 px-3.5 font-mono">{r.dates}</td>
+                  <td className="py-2.5 px-3.5">{r.flags}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        {violations.length > 0 && (
+          <div className="p-3.5 rounded-xl border bg-amber-500/10 border-amber-500/25 text-amber-300">
+            <strong className="block mb-1">Compliance Notes / Violations</strong>
+            <ul className="list-disc pl-4 space-y-1">
+              {violations.map((v, i) => (
+                <li key={i}>
+                  {typeof v === "string"
+                    ? cleanText(v)
+                    : cleanText(JSON.stringify(v))}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div
       className={`min-h-screen transition-colors duration-200 ${
         isLight ? "bg-slate-100 text-slate-900" : "bg-slate-950 text-slate-100"
       }`}
     >
-      {/* Top Enterprise Navbar */}
       <header
         className={`sticky top-0 z-30 border-b backdrop-blur-md ${
           isLight
@@ -322,7 +544,6 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main Dashboard Workbench */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-8">
         <DashboardTab
           auditedRecords={auditedRecords}
@@ -331,7 +552,10 @@ export default function App() {
             setAuditedRecords([]);
             setInspectedRecord(null);
           }}
-          onInspectRecord={(record) => setInspectedRecord(record)}
+          onInspectRecord={(record) => {
+            setShowRawJson(false);
+            setInspectedRecord(record);
+          }}
           rules={rules}
           setRules={setRules}
           theme={theme}
@@ -345,7 +569,6 @@ export default function App() {
         />
       </main>
 
-      {/* Extraction Inspector Modal */}
       {inspectedRecord && (
         <div
           role="dialog"
@@ -353,7 +576,7 @@ export default function App() {
           className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4"
         >
           <div
-            className={`w-full max-w-3xl max-h-[88vh] overflow-hidden rounded-2xl border shadow-2xl flex flex-col ${
+            className={`w-full max-w-4xl max-h-[88vh] overflow-hidden rounded-2xl border shadow-2xl flex flex-col ${
               isLight
                 ? "bg-white border-slate-200 text-slate-900"
                 : "bg-slate-900 border-slate-800 text-slate-100"
@@ -368,7 +591,7 @@ export default function App() {
                 <FileCode2 className="w-5 h-5 text-blue-400" />
                 <div>
                   <h3 className="text-sm font-bold">
-                    {inspectedRecord.insured_name || inspectedRecord.filename}
+                    {cleanText(inspectedRecord.insured_name ?? inspectedRecord.filename)}
                   </h3>
                   <p className="text-xs text-slate-400">
                     {inspectedRecord.filename} · Confidence{" "}
@@ -378,6 +601,13 @@ export default function App() {
               </div>
 
               <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowRawJson((prev) => !prev)}
+                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold cursor-pointer"
+                >
+                  {showRawJson ? "Structured View" : "Raw JSON"}
+                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -409,78 +639,11 @@ export default function App() {
               </div>
             </div>
 
-            <div className="p-6 overflow-y-auto space-y-5 text-xs">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div
-                  className={`p-3.5 rounded-xl border ${
-                    isLight
-                      ? "bg-slate-50 border-slate-200"
-                      : "bg-slate-950/60 border-slate-800"
-                  }`}
-                >
-                  <span className="text-slate-400 block mb-1">Insured</span>
-                  <strong className="text-sm">
-                    {inspectedRecord.insured_name || "N/A"}
-                  </strong>
-                </div>
-                <div
-                  className={`p-3.5 rounded-xl border ${
-                    isLight
-                      ? "bg-slate-50 border-slate-200"
-                      : "bg-slate-950/60 border-slate-800"
-                  }`}
-                >
-                  <span className="text-slate-400 block mb-1">Producer</span>
-                  <strong className="text-sm">
-                    {inspectedRecord.producer_name || "N/A"}
-                  </strong>
-                </div>
-                <div
-                  className={`p-3.5 rounded-xl border ${
-                    isLight
-                      ? "bg-slate-50 border-slate-200"
-                      : "bg-slate-950/60 border-slate-800"
-                  }`}
-                >
-                  <span className="text-slate-400 block mb-1">
-                    Audit Verdict
-                  </span>
-                  <strong className="text-sm inline-flex items-center gap-1.5">
-                    {inspectedRecord.compliance_status === "COMPLIANT" ? (
-                      <>
-                        <CheckCircle2 className="w-4 h-4 text-emerald-400" />{" "}
-                        COMPLIANT
-                      </>
-                    ) : (
-                      <>
-                        <AlertTriangle className="w-4 h-4 text-amber-400" />{" "}
-                        {inspectedRecord.compliance_status}
-                      </>
-                    )}
-                  </strong>
-                </div>
-              </div>
-
-              <div>
-                <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
-                  Extracted Payload &amp; Policy Details
-                </h4>
-                <pre
-                  className={`p-4 rounded-xl border overflow-x-auto text-[11px] leading-relaxed ${
-                    isLight
-                      ? "bg-slate-50 border-slate-200 text-slate-800"
-                      : "bg-slate-950 border-slate-800 text-slate-200"
-                  }`}
-                >
-                  {JSON.stringify(inspectedRecord, null, 2)}
-                </pre>
-              </div>
-            </div>
+            {renderInspectorBody(inspectedRecord)}
           </div>
         </div>
       )}
 
-      {/* Quote Request Modal */}
       {quoteModalOpen && (
         <div
           role="dialog"
