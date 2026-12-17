@@ -1,6 +1,14 @@
 import React from 'react';
 import type { AuditRecord } from '../types';
-import { X, CheckCircle2, AlertTriangle, XCircle, FileText, Sparkles, AlertOctagon } from 'lucide-react';
+import {
+  X,
+  CheckCircle2,
+  AlertTriangle,
+  XCircle,
+  FileText,
+  Sparkles,
+  AlertOctagon,
+} from 'lucide-react';
 
 interface InspectionModalProps {
   record: AuditRecord | null;
@@ -8,7 +16,11 @@ interface InspectionModalProps {
   onClose: () => void;
 }
 
-export const InspectionModal: React.FC<InspectionModalProps> = ({ record, isOpen, onClose }) => {
+export const InspectionModal: React.FC<InspectionModalProps> = ({
+  record,
+  isOpen,
+  onClose,
+}) => {
   if (!isOpen || !record) return null;
 
   const ext = record;
@@ -38,8 +50,14 @@ export const InspectionModal: React.FC<InspectionModalProps> = ({ record, isOpen
   };
 
   const allIssues = [
-    ...(record.violations || []).map((v: any) => ({ text: v, type: 'violation' })),
-    ...(record.warnings || []).map((w: any) => ({ text: w, type: 'warning' }))
+    ...(record.violations || []).map((v: unknown) => ({
+      text: typeof v === 'string' ? v : JSON.stringify(v),
+      type: 'violation' as const,
+    })),
+    ...(record.warnings || []).map((w: unknown) => ({
+      text: typeof w === 'string' ? w : JSON.stringify(w),
+      type: 'warning' as const,
+    })),
   ];
 
   return (
@@ -51,14 +69,17 @@ export const InspectionModal: React.FC<InspectionModalProps> = ({ record, isOpen
             {getStatusBadge(val.status)}
             <div>
               <h3 className="text-lg font-bold text-white">
-                {ext.insured_name || record.filename}
+                {ext.insured_name || record.filename || record.file_name}
               </h3>
-              <p className="text-xs text-slate-400">Audited against active underwriting policy</p>
+              <p className="text-xs text-slate-400">
+                Audited against active underwriting policy
+              </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="w-9 h-9 rounded-xl bg-slate-800 text-slate-400 hover:text-white hover:bg-slate-700 flex items-center justify-center transition-colors"
+            className="w-9 h-9 rounded-xl bg-slate-800 text-slate-400 hover:text-white hover:bg-slate-700 flex items-center justify-center transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -79,9 +100,14 @@ export const InspectionModal: React.FC<InspectionModalProps> = ({ record, isOpen
                   className="w-full h-full border-0 bg-white"
                 />
               ) : (
-                <div className="text-slate-500 flex flex-col items-center">
-                  <FileText className="w-8 h-8 mb-2 opacity-50" />
-                  <p className="text-sm">No preview available</p>
+                <div className="text-slate-400 flex flex-col items-center px-6 text-center space-y-2">
+                  <FileText className="w-8 h-8 opacity-60 text-blue-400" />
+                  <p className="text-sm font-semibold text-white">
+                    {record.filename || record.file_name || 'Sample Certificate'}
+                  </p>
+                  <p className="text-xs text-slate-400 max-w-xs">
+                    Live PDF preview appears here when you upload a local PDF. Sample records show extracted policy parameters on the right.
+                  </p>
                 </div>
               )}
             </div>
@@ -92,7 +118,7 @@ export const InspectionModal: React.FC<InspectionModalProps> = ({ record, isOpen
             {/* Violations & Warnings */}
             <div className="space-y-3">
               <h4 className="text-sm font-semibold text-slate-300 flex items-center gap-2">
-                <AlertOctagon className="w-4 h-4 text-amber-400" /> Violations & Warnings
+                <AlertOctagon className="w-4 h-4 text-amber-400" /> Violations &amp; Warnings
               </h4>
               <div className="bg-slate-950/50 border border-slate-800 rounded-xl p-4 space-y-2.5 max-h-[220px] overflow-y-auto">
                 {allIssues.length === 0 ? (
@@ -129,15 +155,21 @@ export const InspectionModal: React.FC<InspectionModalProps> = ({ record, isOpen
               <div className="grid grid-cols-2 gap-3 bg-slate-950/50 border border-slate-800 rounded-xl p-4">
                 <div className="p-3 bg-slate-900/60 rounded-lg border border-slate-800/80">
                   <span className="block text-[11px] text-slate-400 font-medium mb-1">File Name</span>
-                  <strong className="text-xs text-white truncate block">{record.filename}</strong>
+                  <strong className="text-xs text-white truncate block">
+                    {record.filename || record.file_name || 'N/A'}
+                  </strong>
                 </div>
                 <div className="p-3 bg-slate-900/60 rounded-lg border border-slate-800/80">
                   <span className="block text-[11px] text-slate-400 font-medium mb-1">Insured Business</span>
-                  <strong className="text-xs text-white truncate block">{ext.insured_name || 'N/A'}</strong>
+                  <strong className="text-xs text-white truncate block">
+                    {ext.insured_name || 'N/A'}
+                  </strong>
                 </div>
                 <div className="p-3 bg-slate-900/60 rounded-lg border border-slate-800/80">
                   <span className="block text-[11px] text-slate-400 font-medium mb-1">Insurance Producer</span>
-                  <strong className="text-xs text-white truncate block">{ext.producer_name || 'N/A'}</strong>
+                  <strong className="text-xs text-white truncate block">
+                    {ext.producer_name || 'N/A'}
+                  </strong>
                 </div>
                 <div className="p-3 bg-slate-900/60 rounded-lg border border-slate-800/80">
                   <span className="block text-[11px] text-slate-400 font-medium mb-1">GL Occurrence Limit</span>
@@ -147,36 +179,72 @@ export const InspectionModal: React.FC<InspectionModalProps> = ({ record, isOpen
                 </div>
                 <div className="p-3 bg-slate-900/60 rounded-lg border border-slate-800/80">
                   <span className="block text-[11px] text-slate-400 font-medium mb-1">GL Expiration Date</span>
-                  <strong className="text-xs text-white font-mono">{ext.gl_expiration_date || 'N/A'}</strong>
+                  <strong className="text-xs text-white font-mono">
+                    {ext.gl_expiration_date || 'N/A'}
+                  </strong>
                 </div>
                 <div className="p-3 bg-slate-900/60 rounded-lg border border-slate-800/80">
-                  <span className="block text-[11px] text-slate-400 font-medium mb-1">Additional Insured (ADDL INSR)</span>
-                  <strong className={`text-xs flex items-center gap-1 ${ext.has_additional_insured ? 'text-emerald-400' : 'text-rose-400'}`}>
-                    {ext.has_additional_insured ? <CheckCircle2 className="w-3.5 h-3.5" /> : <XCircle className="w-3.5 h-3.5" />}
+                  <span className="block text-[11px] text-slate-400 font-medium mb-1">
+                    Additional Insured (ADDL INSR)
+                  </span>
+                  <strong
+                    className={`text-xs flex items-center gap-1 ${
+                      ext.has_additional_insured ? 'text-emerald-400' : 'text-rose-400'
+                    }`}
+                  >
+                    {ext.has_additional_insured ? (
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                    ) : (
+                      <XCircle className="w-3.5 h-3.5" />
+                    )}
                     {ext.has_additional_insured ? 'Checked (Yes)' : 'Unchecked (No)'}
                   </strong>
                 </div>
                 <div className="p-3 bg-slate-900/60 rounded-lg border border-slate-800/80">
-                  <span className="block text-[11px] text-slate-400 font-medium mb-1">Subrogation Waived (SUBR WVD)</span>
-                  <strong className={`text-xs flex items-center gap-1 ${ext.has_subrogation_waived ? 'text-emerald-400' : 'text-slate-400'}`}>
-                    {ext.has_subrogation_waived ? <CheckCircle2 className="w-3.5 h-3.5" /> : <X className="w-3.5 h-3.5" />}
+                  <span className="block text-[11px] text-slate-400 font-medium mb-1">
+                    Subrogation Waived (SUBR WVD)
+                  </span>
+                  <strong
+                    className={`text-xs flex items-center gap-1 ${
+                      ext.has_subrogation_waived ? 'text-emerald-400' : 'text-slate-400'
+                    }`}
+                  >
+                    {ext.has_subrogation_waived ? (
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                    ) : (
+                      <X className="w-3.5 h-3.5" />
+                    )}
                     {ext.has_subrogation_waived ? 'Checked (Yes)' : 'Unchecked (No)'}
                   </strong>
                 </div>
                 <div className="p-3 bg-slate-900/60 rounded-lg border border-slate-800/80">
                   <span className="block text-[11px] text-slate-400 font-medium mb-1">Workers Compensation</span>
-                  <strong className={`text-xs flex items-center gap-1 ${ext.has_workers_comp ? 'text-emerald-400' : 'text-slate-400'}`}>
-                    {ext.has_workers_comp ? <CheckCircle2 className="w-3.5 h-3.5" /> : <X className="w-3.5 h-3.5" />}
+                  <strong
+                    className={`text-xs flex items-center gap-1 ${
+                      ext.has_workers_comp ? 'text-emerald-400' : 'text-slate-400'
+                    }`}
+                  >
+                    {ext.has_workers_comp ? (
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                    ) : (
+                      <X className="w-3.5 h-3.5" />
+                    )}
                     {ext.has_workers_comp ? 'Present (Yes)' : 'Not Listed'}
                   </strong>
                 </div>
                 <div className="p-3 bg-slate-900/60 rounded-lg border border-slate-800/80">
                   <span className="block text-[11px] text-slate-400 font-medium mb-1">AI Confidence Score</span>
-                  <strong className="text-xs text-white font-mono">{((ext.confidence_score || 0)* 100).toFixed(1)}%</strong>
+                  <strong className="text-xs text-white font-mono">
+                    {((ext.confidence_score || 0) * 100).toFixed(1)}%
+                  </strong>
                 </div>
                 <div className="p-3 bg-slate-900/60 rounded-lg border border-slate-800/80">
                   <span className="block text-[11px] text-slate-400 font-medium mb-1">AI Review Flag</span>
-                  <strong className={`text-xs ${ext.flagged_for_human_review ? 'text-amber-400' : 'text-emerald-400'}`}>
+                  <strong
+                    className={`text-xs ${
+                      ext.flagged_for_human_review ? 'text-amber-400' : 'text-emerald-400'
+                    }`}
+                  >
                     {ext.flagged_for_human_review ? 'Flagged for Review' : 'Normal'}
                   </strong>
                 </div>
@@ -188,8 +256,9 @@ export const InspectionModal: React.FC<InspectionModalProps> = ({ record, isOpen
         {/* Footer */}
         <div className="p-4 border-t border-slate-800 bg-slate-900/50 flex justify-end">
           <button
+            type="button"
             onClick={onClose}
-            className="px-5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-semibold text-sm transition-colors"
+            className="px-5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-semibold text-sm transition-colors cursor-pointer"
           >
             Close
           </button>

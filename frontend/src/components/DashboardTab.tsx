@@ -51,7 +51,12 @@ interface DashboardTabProps {
   unlockLoading?: boolean;
   unlockError?: string | null;
   extractError?: string | null;
-  onUnlockDemo?: (email: string) => void;
+  onUnlockDemo?: (payload: {
+    first_name: string;
+    last_name: string;
+    company_name: string;
+    email: string;
+  }) => void;
   onOpenQuoteModal?: () => void;
 }
 
@@ -72,6 +77,9 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
   onOpenQuoteModal,
 }) => {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [firstName, setFirstName] = useState('');
+  const [lastName, setLastName] = useState('');
+  const [companyName, setCompanyName] = useState('');
   const [emailInput, setEmailInput] = useState(demoSession?.email || '');
   const [searchQuery, setSearchQuery] = useState('');
   const [isDragging, setIsDragging] = useState(false);
@@ -79,18 +87,25 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
 
   const isLight = theme === 'light';
   const isGateActive = typeof onUnlockDemo === 'function';
-  const canUpload = !isGateActive || (Boolean(demoSession) && remainingFreeExtracts > 0);
+  const canUpload =
+    !isGateActive || (Boolean(demoSession) && remainingFreeExtracts > 0);
 
   const total = auditedRecords.length;
-  const compliant = auditedRecords.filter((r) => r.compliance_status === 'COMPLIANT').length;
-  const review = auditedRecords.filter((r) => r.compliance_status === 'FLAGGED_FOR_REVIEW').length;
-  const nonCompliant = auditedRecords.filter((r) => r.compliance_status === 'NON_COMPLIANT').length;
+  const compliant = auditedRecords.filter(
+    (r) => r.compliance_status === 'COMPLIANT'
+  ).length;
+  const review = auditedRecords.filter(
+    (r) => r.compliance_status === 'FLAGGED_FOR_REVIEW'
+  ).length;
+  const nonCompliant = auditedRecords.filter(
+    (r) => r.compliance_status === 'NON_COMPLIANT'
+  ).length;
 
   const cardBg = isLight
     ? 'bg-white border-slate-200 text-slate-900 shadow-sm'
     : 'bg-slate-900/60 border-slate-800 text-white shadow-sm';
   const subText = isLight ? 'text-slate-600' : 'text-slate-400';
-  const mutedText = isLight ? 'text-slate-500' : 'text-slate-500';
+  const mutedText = 'text-slate-500';
   const inputBg = isLight
     ? 'bg-slate-50 border-slate-300 text-slate-900 placeholder:text-slate-400'
     : 'bg-slate-950 border-slate-800 text-white placeholder:text-slate-500';
@@ -123,14 +138,27 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
 
   const handleUnlockSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!onUnlockDemo || !emailInput.trim()) return;
-    onUnlockDemo(emailInput.trim().toLowerCase());
+    if (
+      !onUnlockDemo ||
+      !firstName.trim() ||
+      !lastName.trim() ||
+      !companyName.trim() ||
+      !emailInput.trim()
+    ) {
+      return;
+    }
+    onUnlockDemo({
+      first_name: firstName.trim(),
+      last_name: lastName.trim(),
+      company_name: companyName.trim(),
+      email: emailInput.trim().toLowerCase(),
+    });
   };
 
   const filteredRecords = auditedRecords.filter((r) => {
     const insured = (r.insured_name || '').toLowerCase();
     const producer = (r.producer_name || '').toLowerCase();
-    const filename = (r.filename || '').toLowerCase();
+    const filename = (r.filename || r.file_name || '').toLowerCase();
     const q = searchQuery.toLowerCase();
     return insured.includes(q) || producer.includes(q) || filename.includes(q);
   });
@@ -168,7 +196,9 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
           </div>
           <div>
             <span className="text-2xl font-bold tracking-tight">{total}</span>
-            <small className={`block text-xs font-medium ${subText}`}>Total Audited</small>
+            <small className={`block text-xs font-medium ${subText}`}>
+              Total Audited
+            </small>
           </div>
         </div>
 
@@ -178,7 +208,9 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
           </div>
           <div>
             <span className="text-2xl font-bold tracking-tight">{compliant}</span>
-            <small className={`block text-xs font-medium ${subText}`}>Compliant</small>
+            <small className={`block text-xs font-medium ${subText}`}>
+              Compliant
+            </small>
           </div>
         </div>
 
@@ -188,7 +220,9 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
           </div>
           <div>
             <span className="text-2xl font-bold tracking-tight">{review}</span>
-            <small className={`block text-xs font-medium ${subText}`}>Review Needed</small>
+            <small className={`block text-xs font-medium ${subText}`}>
+              Review Needed
+            </small>
           </div>
         </div>
 
@@ -197,8 +231,12 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
             <XCircle className="w-6 h-6" />
           </div>
           <div>
-            <span className="text-2xl font-bold tracking-tight">{nonCompliant}</span>
-            <small className={`block text-xs font-medium ${subText}`}>Non-Compliant</small>
+            <span className="text-2xl font-bold tracking-tight">
+              {nonCompliant}
+            </span>
+            <small className={`block text-xs font-medium ${subText}`}>
+              Non-Compliant
+            </small>
           </div>
         </div>
       </div>
@@ -206,7 +244,9 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
       {/* Upload & Rules Section */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Upload Card + 1-Free-Demo Gate */}
-        <div className={`lg:col-span-2 border rounded-2xl p-6 flex flex-col justify-between ${cardBg}`}>
+        <div
+          className={`lg:col-span-2 border rounded-2xl p-6 flex flex-col justify-between ${cardBg}`}
+        >
           <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <h3 className="text-sm font-semibold flex items-center gap-2">
               <Upload className="w-4 h-4 text-blue-400" /> Upload COI PDF
@@ -229,10 +269,39 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
             <form
               onSubmit={handleUnlockSubmit}
               className={`mb-4 p-3.5 rounded-xl border ${
-                isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/50 border-slate-800'
+                isLight
+                  ? 'bg-slate-50 border-slate-200'
+                  : 'bg-slate-950/50 border-slate-800'
               }`}
             >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mb-2.5">
+                <input
+                  type="text"
+                  required
+                  placeholder="First name *"
+                  value={firstName}
+                  onChange={(e) => setFirstName(e.target.value)}
+                  className={`w-full rounded-lg border px-3 py-2 text-xs focus:outline-none focus:border-blue-500 ${inputBg}`}
+                />
+                <input
+                  type="text"
+                  required
+                  placeholder="Last name *"
+                  value={lastName}
+                  onChange={(e) => setLastName(e.target.value)}
+                  className={`w-full rounded-lg border px-3 py-2 text-xs focus:outline-none focus:border-blue-500 ${inputBg}`}
+                />
+              </div>
+
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                <input
+                  type="text"
+                  required
+                  placeholder="Company name *"
+                  value={companyName}
+                  onChange={(e) => setCompanyName(e.target.value)}
+                  className={`sm:w-52 rounded-lg border px-3 py-2 text-xs focus:outline-none focus:border-blue-500 ${inputBg}`}
+                />
                 <div className="flex items-center gap-2 flex-1">
                   {demoSession ? (
                     <Unlock className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -242,7 +311,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                   <input
                     type="email"
                     required
-                    placeholder="Enter work email to unlock 1 free live extraction..."
+                    placeholder="Work email *"
                     value={emailInput}
                     onChange={(e) => setEmailInput(e.target.value)}
                     className={`w-full rounded-lg border px-3 py-2 text-xs focus:outline-none focus:border-blue-500 ${inputBg}`}
@@ -253,16 +322,22 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                   disabled={unlockLoading}
                   className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition-colors cursor-pointer shrink-0"
                 >
-                  {unlockLoading ? 'Unlocking...' : demoSession ? 'Switch Email' : 'Unlock Free Demo'}
+                  {unlockLoading
+                    ? 'Unlocking...'
+                    : demoSession
+                    ? 'Switch Email'
+                    : 'Unlock Free Demo'}
                 </button>
               </div>
+
               {unlockError && (
                 <p className="text-xs text-rose-400 mt-2 mb-0">{unlockError}</p>
               )}
               {demoSession && !unlockError && (
                 <p className="text-xs text-emerald-400 mt-2 mb-0">
-                  Unlocked for <strong>{demoSession.email}</strong> ({demoSession.extracts_used}/
-                  {demoSession.max_free_extracts} used)
+                  Unlocked for <strong>{demoSession.email}</strong> (
+                  {demoSession.extracts_used}/{demoSession.max_free_extracts}{' '}
+                  used)
                 </p>
               )}
             </form>
@@ -332,14 +407,20 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
             ) : (
               <div
                 className={`flex items-center justify-between w-full p-4 rounded-xl border ${
-                  isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-900 border-slate-800'
+                  isLight
+                    ? 'bg-slate-50 border-slate-200'
+                    : 'bg-slate-900 border-slate-800'
                 }`}
               >
                 <div className="flex items-center gap-3">
                   <FileText className="w-6 h-6 text-blue-400" />
                   <div className="text-left">
-                    <strong className="text-sm block">{selectedFile.name}</strong>
-                    <span className={`text-xs ${subText}`}>Ready for compliance audit</span>
+                    <strong className="text-sm block">
+                      {selectedFile.name}
+                    </strong>
+                    <span className={`text-xs ${subText}`}>
+                      Ready for compliance audit
+                    </span>
                   </div>
                 </div>
                 <button
@@ -384,7 +465,9 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
         </div>
 
         {/* Rules Panel */}
-        <div className={`border rounded-2xl p-6 flex flex-col justify-between ${cardBg}`}>
+        <div
+          className={`border rounded-2xl p-6 flex flex-col justify-between ${cardBg}`}
+        >
           <div className="flex items-center justify-between mb-4">
             <h3 className="text-sm font-semibold flex items-center gap-2">
               <Sliders className="w-4 h-4 text-blue-400" /> Policy Thresholds
@@ -412,7 +495,9 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
               </label>
               <select
                 value={rules.glLimit}
-                onChange={(e) => setRules({ ...rules, glLimit: e.target.value })}
+                onChange={(e) =>
+                  setRules({ ...rules, glLimit: e.target.value })
+                }
                 className={`w-full border rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-blue-500 ${inputBg}`}
               >
                 <option value="500000">$500,000</option>
@@ -427,7 +512,9 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                 <input
                   type="checkbox"
                   checked={rules.addlInsr}
-                  onChange={(e) => setRules({ ...rules, addlInsr: e.target.checked })}
+                  onChange={(e) =>
+                    setRules({ ...rules, addlInsr: e.target.checked })
+                  }
                   className="rounded border-slate-700 text-blue-600 focus:ring-0 w-4 h-4"
                 />
                 <span className={`text-xs font-medium ${subText}`}>
@@ -439,7 +526,9 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                 <input
                   type="checkbox"
                   checked={rules.subrWvd}
-                  onChange={(e) => setRules({ ...rules, subrWvd: e.target.checked })}
+                  onChange={(e) =>
+                    setRules({ ...rules, subrWvd: e.target.checked })
+                  }
                   className="rounded border-slate-700 text-blue-600 focus:ring-0 w-4 h-4"
                 />
                 <span className={`text-xs font-medium ${subText}`}>
@@ -451,7 +540,9 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                 <input
                   type="checkbox"
                   checked={rules.workersComp}
-                  onChange={(e) => setRules({ ...rules, workersComp: e.target.checked })}
+                  onChange={(e) =>
+                    setRules({ ...rules, workersComp: e.target.checked })
+                  }
                   className="rounded border-slate-700 text-blue-600 focus:ring-0 w-4 h-4"
                 />
                 <span className={`text-xs font-medium ${subText}`}>
@@ -495,7 +586,9 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
             <thead>
               <tr
                 className={`border-b text-[11px] font-semibold uppercase tracking-wider ${
-                  isLight ? 'border-slate-200 text-slate-500' : 'border-slate-800 text-slate-400'
+                  isLight
+                    ? 'border-slate-200 text-slate-500'
+                    : 'border-slate-800 text-slate-400'
                 }`}
               >
                 <th className="py-3 px-4">Status</th>
@@ -534,7 +627,9 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                       isLight ? 'hover:bg-slate-50' : 'hover:bg-slate-800/30'
                     }`}
                   >
-                    <td className="py-3.5 px-4">{getStatusBadge(record.compliance_status)}</td>
+                    <td className="py-3.5 px-4">
+                      {getStatusBadge(record.compliance_status)}
+                    </td>
                     <td className="py-3.5 px-4 font-semibold">
                       {record.insured_name || record.file_name || 'Unknown'}
                     </td>
