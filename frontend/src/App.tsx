@@ -339,7 +339,7 @@ export default function App() {
 
   return (
     <div
-      className={`min-h-screen flex transition-colors duration-200 ${
+      className={`min-h-screen flex flex-col lg:flex-row transition-colors duration-200 ${
         isLight
           ? "bg-stone-100 text-neutral-900"
           : "bg-neutral-950 text-neutral-100"
