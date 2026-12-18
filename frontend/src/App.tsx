@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { AuditRecord } from "./types.ts";
 import { Header } from "./components/Header";
 import { Landing } from "./components/Landing";
+import { GroupStrip } from "./components/GroupStrip";
 import { DashboardTab, type DemoSessionInfo } from "./components/DashboardTab";
 import { RulesTab } from "./components/RulesTab";
 import { SamplesTab } from "./components/SamplesTab";
@@ -37,7 +38,7 @@ export default function App() {
   const [view, setView] = useState<View>("home");
   const [theme, setTheme] = useState<ThemeMode>(() => {
     const saved = localStorage.getItem("credenclear_theme");
-    return saved === "light" || saved === "dark" ? saved : "light";
+    return saved === "light" || saved === "dark" ? saved : "dark";
   });
 
   const [demoSession, setDemoSession] = useState<DemoSessionInfo | null>(null);
@@ -192,6 +193,7 @@ export default function App() {
 
   return (
     <div className="flex min-h-screen flex-col bg-canvas text-ink">
+      <GroupStrip />
       <Header
         view={view}
         onNavigate={navigate}

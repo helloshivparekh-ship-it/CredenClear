@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 @theme inline {
-  --font-display: "Bricolage Grotesque", "Public Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Montserrat", "Public Sans", ui-sans-serif, system-ui, sans-serif;
   --font-sans: "Public Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --color-canvas: var(--canvas);
@@ -45,12 +45,12 @@
 
 [data-theme="dark"] {
   color-scheme: dark;
-  --canvas: #101115;
-  --surface: #17181d;
-  --sunken: #0c0d10;
+  --canvas: #181719;
+  --surface: #211f22;
+  --sunken: #131214;
   --ink: #ececf0;
   --muted: #a0a2ad;
-  --line: #2b2d35;
+  --line: #353237;
   --accent: #94193f;
   --accent-hover: #ab2149;
   --accent-ink: #f09bb2;
@@ -86,3 +86,34 @@ body {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Brand scopes: force a palette on one region whatever the page theme is */
+.brand-dark {
+  color-scheme: dark;
+  --canvas: #181719; --surface: #211f22; --sunken: #131214; --ink: #ececf0;
+  --muted: #a8a6ad; --line: #353237; --accent: #94193f; --accent-hover: #ab2149;
+  --accent-ink: #f09bb2; --accent-soft: #2a141c; --pass: #4fd1a5; --pass-soft: #10281f;
+  --warn: #f0b254; --warn-soft: #2c2111; --fail: #f27d8c; --fail-soft: #2d1419;
+  background: var(--canvas);
+  color: var(--ink);
+}
+.paper {
+  color-scheme: light;
+  --canvas: #f1f1f3; --surface: #ffffff; --sunken: #e8e8ec; --ink: #1a1b1f;
+  --muted: #5d5f69; --line: #d6d7dc; --accent: #7a1430; --accent-hover: #620f26;
+  --accent-ink: #7a1430; --accent-soft: #f4e4e9; --pass: #0b6e53; --pass-soft: #e1f3ec;
+  --warn: #8f5305; --warn-soft: #fbefd9; --fail: #a61e32; --fail-soft: #fae3e6;
+  background: var(--surface);
+  color: var(--ink);
+}
+.wordmark { font-family: var(--font-display); font-weight: 500; letter-spacing: 0.32em; text-transform: uppercase; }
+details > summary { list-style: none; }
+details > summary::-webkit-details-marker { display: none; }
+
+@keyframes rise {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: none; }
+}
+.rise { animation: rise 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+.rise-2 { animation-delay: 0.12s; }
+.rise-3 { animation-delay: 0.24s; }
