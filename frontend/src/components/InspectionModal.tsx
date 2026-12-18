@@ -1,14 +1,9 @@
-import React from 'react';
-import type { AuditRecord } from '../types';
-import {
-  X,
-  CheckCircle2,
-  AlertTriangle,
-  XCircle,
-  FileText,
-  Sparkles,
-  AlertOctagon,
-} from 'lucide-react';
+import { useEffect } from "react";
+import type { ReactNode } from "react";
+import type { AuditRecord } from "../types";
+import { X, CheckCircle2, XCircle, FileText, AlertTriangle } from "lucide-react";
+import { StatusBadge } from "./StatusBadge";
+import { btnSecondary } from "../ui";
 
 interface InspectionModalProps {
   record: AuditRecord | null;
@@ -16,254 +11,178 @@ interface InspectionModalProps {
   onClose: () => void;
 }
 
-export const InspectionModal: React.FC<InspectionModalProps> = ({
-  record,
-  isOpen,
-  onClose,
-}) => {
+function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="bg-surface p-3">
+      <dt className="text-xs text-muted">{label}</dt>
+      <dd className="mt-0.5 break-words text-sm font-semibold">{children}</dd>
+    </div>
+  );
+}
+
+function Mark({ yes, yesText, noText }: { yes?: boolean; yesText: string; noText: string }) {
+  return yes ? (
+    <span className="inline-flex items-center gap-1.5 text-pass">
+      <CheckCircle2 className="h-4 w-4" aria-hidden="true" /> {yesText}
+    </span>
+  ) : (
+    <span className="inline-flex items-center gap-1.5 text-muted">
+      <XCircle className="h-4 w-4" aria-hidden="true" /> {noText}
+    </span>
+  );
+}
+
+export function InspectionModal({ record, isOpen, onClose }: InspectionModalProps) {
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isOpen, onClose]);
+
   if (!isOpen || !record) return null;
 
-  const ext = record;
-  const val = { status: record.compliance_status };
-
-  const getStatusBadge = (status: string) => {
-    switch (status) {
-      case 'COMPLIANT':
-        return (
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-            <CheckCircle2 className="w-3.5 h-3.5" /> COMPLIANT
-          </span>
-        );
-      case 'FLAGGED_FOR_REVIEW':
-        return (
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-amber-500/10 text-amber-400 border border-amber-500/20">
-            <AlertTriangle className="w-3.5 h-3.5" /> REVIEW NEEDED
-          </span>
-        );
-      default:
-        return (
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-rose-500/10 text-rose-400 border border-rose-500/20">
-            <XCircle className="w-3.5 h-3.5" /> NON-COMPLIANT
-          </span>
-        );
-    }
-  };
-
-  const allIssues = [
+  const name = record.filename || record.file_name || "Certificate";
+  const issues = [
     ...(record.violations || []).map((v: unknown) => ({
-      text: typeof v === 'string' ? v : JSON.stringify(v),
-      type: 'violation' as const,
+      text: typeof v === "string" ? v : JSON.stringify(v),
+      kind: "violation" as const,
     })),
     ...(record.warnings || []).map((w: unknown) => ({
-      text: typeof w === 'string' ? w : JSON.stringify(w),
-      type: 'warning' as const,
+      text: typeof w === "string" ? w : JSON.stringify(w),
+      kind: "warning" as const,
     })),
   ];
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto animate-in fade-in duration-200">
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-6xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
-        {/* Header */}
-        <div className="p-6 border-b border-slate-800 flex items-center justify-between bg-slate-900/50">
-          <div className="flex items-center gap-4">
-            {getStatusBadge(val.status)}
-            <div>
-              <h3 className="text-lg font-bold text-white">
-                {ext.insured_name || record.filename || record.file_name}
-              </h3>
-              <p className="text-xs text-slate-400">
-                Audited against active underwriting policy
-              </p>
-            </div>
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Result for ${record.insured_name || name}`}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-ink/60 p-3 backdrop-blur-sm sm:p-6"
+      onClick={onClose}
+    >
+      <div
+        className="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-line bg-canvas shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-4 border-b border-line bg-surface px-5 py-4">
+          <div className="space-y-1.5">
+            <StatusBadge status={record.compliance_status} />
+            <h2 className="font-display text-xl font-semibold leading-tight">
+              {record.insured_name || name}
+            </h2>
+            <p className="font-mono text-xs text-muted">{name}</p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="w-9 h-9 rounded-xl bg-slate-800 text-slate-400 hover:text-white hover:bg-slate-700 flex items-center justify-center transition-colors cursor-pointer"
+            aria-label="Close"
+            className="grid h-9 w-9 shrink-0 cursor-pointer place-items-center rounded-md border border-line text-muted hover:bg-sunken hover:text-ink"
           >
-            <X className="w-5 h-5" />
+            <X className="h-4 w-4" />
           </button>
         </div>
 
-        {/* Body */}
-        <div className="p-6 grid grid-cols-1 lg:grid-cols-2 gap-6 overflow-y-auto flex-1">
-          {/* Document Preview Pane */}
-          <div className="flex flex-col gap-3">
-            <h4 className="text-sm font-semibold text-slate-300 flex items-center gap-2">
-              <FileText className="w-4 h-4 text-blue-400" /> Document Preview (ACORD 25)
-            </h4>
-            <div className="bg-slate-950 border border-slate-800 rounded-xl flex items-center justify-center overflow-hidden h-[500px]">
+        <div className="grid flex-1 gap-5 overflow-y-auto p-5 lg:grid-cols-2">
+          <section aria-label="Document preview" className="flex min-h-[320px] flex-col">
+            <div className="flex-1 overflow-hidden rounded-lg border border-line bg-surface">
               {record.preview_image ? (
                 <iframe
                   src={`${record.preview_image}#toolbar=0&navpanes=0&view=FitH`}
-                  title="COI Preview"
-                  className="w-full h-full border-0 bg-white"
+                  title="Certificate preview"
+                  className="h-full min-h-[460px] w-full border-0 bg-white"
                 />
               ) : (
-                <div className="text-slate-400 flex flex-col items-center px-6 text-center space-y-2">
-                  <FileText className="w-8 h-8 opacity-60 text-blue-400" />
-                  <p className="text-sm font-semibold text-white">
-                    {record.filename || record.file_name || 'Sample Certificate'}
-                  </p>
-                  <p className="text-xs text-slate-400 max-w-xs">
-                    Live PDF preview appears here when you upload a local PDF. Sample records show extracted policy parameters on the right.
-                  </p>
+                <div className="grid h-full min-h-[320px] place-items-center p-8 text-center">
+                  <div className="max-w-xs space-y-2 text-muted">
+                    <FileText className="mx-auto h-8 w-8" aria-hidden="true" />
+                    <p className="text-sm font-semibold text-ink">No PDF attached to this sample</p>
+                    <p className="text-sm">
+                      Upload your own certificate in the workbench to see it next to the extracted
+                      fields.
+                    </p>
+                  </div>
                 </div>
               )}
             </div>
-          </div>
+          </section>
 
-          {/* Details & Report Pane */}
-          <div className="flex flex-col gap-6">
-            {/* Violations & Warnings */}
-            <div className="space-y-3">
-              <h4 className="text-sm font-semibold text-slate-300 flex items-center gap-2">
-                <AlertOctagon className="w-4 h-4 text-amber-400" /> Violations &amp; Warnings
-              </h4>
-              <div className="bg-slate-950/50 border border-slate-800 rounded-xl p-4 space-y-2.5 max-h-[220px] overflow-y-auto">
-                {allIssues.length === 0 ? (
-                  <div className="flex items-center gap-2 text-emerald-400 text-sm font-medium py-2">
-                    <CheckCircle2 className="w-4 h-4" /> No compliance violations or warnings found.
-                  </div>
-                ) : (
-                  allIssues.map((issue, idx) => (
-                    <div
-                      key={idx}
-                      className={`flex items-start gap-2.5 p-3 rounded-lg text-xs font-medium border ${
-                        issue.type === 'violation'
-                          ? 'bg-rose-500/10 text-rose-300 border-rose-500/20'
-                          : 'bg-amber-500/10 text-amber-300 border-amber-500/20'
+          <div className="space-y-5">
+            <section aria-labelledby="issues-h">
+              <h3 id="issues-h" className="mb-2 font-display text-base font-semibold">
+                Findings
+              </h3>
+              {issues.length === 0 ? (
+                <p className="flex items-center gap-2 rounded-lg border border-pass/30 bg-pass-soft p-3 text-sm font-medium text-pass">
+                  <CheckCircle2 className="h-4 w-4" aria-hidden="true" /> Nothing to fix. Every check passed.
+                </p>
+              ) : (
+                <ul className="space-y-2">
+                  {issues.map((issue, i) => (
+                    <li
+                      key={i}
+                      className={`flex items-start gap-2.5 rounded-lg border p-3 text-sm ${
+                        issue.kind === "violation"
+                          ? "border-fail/30 bg-fail-soft text-fail"
+                          : "border-warn/30 bg-warn-soft text-warn"
                       }`}
                     >
-                      {issue.type === 'violation' ? (
-                        <XCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
+                      {issue.kind === "violation" ? (
+                        <XCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                       ) : (
-                        <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
+                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                       )}
                       <span>{issue.text}</span>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
 
-            {/* Extracted Parameters KV Grid */}
-            <div className="space-y-3">
-              <h4 className="text-sm font-semibold text-slate-300 flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-blue-400" /> Extracted Insurance Parameters
-              </h4>
-              <div className="grid grid-cols-2 gap-3 bg-slate-950/50 border border-slate-800 rounded-xl p-4">
-                <div className="p-3 bg-slate-900/60 rounded-lg border border-slate-800/80">
-                  <span className="block text-[11px] text-slate-400 font-medium mb-1">File Name</span>
-                  <strong className="text-xs text-white truncate block">
-                    {record.filename || record.file_name || 'N/A'}
-                  </strong>
-                </div>
-                <div className="p-3 bg-slate-900/60 rounded-lg border border-slate-800/80">
-                  <span className="block text-[11px] text-slate-400 font-medium mb-1">Insured Business</span>
-                  <strong className="text-xs text-white truncate block">
-                    {ext.insured_name || 'N/A'}
-                  </strong>
-                </div>
-                <div className="p-3 bg-slate-900/60 rounded-lg border border-slate-800/80">
-                  <span className="block text-[11px] text-slate-400 font-medium mb-1">Insurance Producer</span>
-                  <strong className="text-xs text-white truncate block">
-                    {ext.producer_name || 'N/A'}
-                  </strong>
-                </div>
-                <div className="p-3 bg-slate-900/60 rounded-lg border border-slate-800/80">
-                  <span className="block text-[11px] text-slate-400 font-medium mb-1">GL Occurrence Limit</span>
-                  <strong className="text-xs text-white font-mono">
-                    {ext.gl_limit ? `$${ext.gl_limit.toLocaleString()}` : 'N/A'}
-                  </strong>
-                </div>
-                <div className="p-3 bg-slate-900/60 rounded-lg border border-slate-800/80">
-                  <span className="block text-[11px] text-slate-400 font-medium mb-1">GL Expiration Date</span>
-                  <strong className="text-xs text-white font-mono">
-                    {ext.gl_expiration_date || 'N/A'}
-                  </strong>
-                </div>
-                <div className="p-3 bg-slate-900/60 rounded-lg border border-slate-800/80">
-                  <span className="block text-[11px] text-slate-400 font-medium mb-1">
-                    Additional Insured (ADDL INSR)
+            <section aria-labelledby="fields-h">
+              <h3 id="fields-h" className="mb-2 font-display text-base font-semibold">
+                What we read from the certificate
+              </h3>
+              <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-line bg-line">
+                <Field label="Insured">{record.insured_name || "N/A"}</Field>
+                <Field label="Producer">{record.producer_name || "N/A"}</Field>
+                <Field label="General liability, each occurrence">
+                  <span className="font-mono">
+                    {record.gl_limit ? `$${record.gl_limit.toLocaleString()}` : "N/A"}
                   </span>
-                  <strong
-                    className={`text-xs flex items-center gap-1 ${
-                      ext.has_additional_insured ? 'text-emerald-400' : 'text-rose-400'
-                    }`}
-                  >
-                    {ext.has_additional_insured ? (
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                    ) : (
-                      <XCircle className="w-3.5 h-3.5" />
-                    )}
-                    {ext.has_additional_insured ? 'Checked (Yes)' : 'Unchecked (No)'}
-                  </strong>
-                </div>
-                <div className="p-3 bg-slate-900/60 rounded-lg border border-slate-800/80">
-                  <span className="block text-[11px] text-slate-400 font-medium mb-1">
-                    Subrogation Waived (SUBR WVD)
-                  </span>
-                  <strong
-                    className={`text-xs flex items-center gap-1 ${
-                      ext.has_subrogation_waived ? 'text-emerald-400' : 'text-slate-400'
-                    }`}
-                  >
-                    {ext.has_subrogation_waived ? (
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                    ) : (
-                      <X className="w-3.5 h-3.5" />
-                    )}
-                    {ext.has_subrogation_waived ? 'Checked (Yes)' : 'Unchecked (No)'}
-                  </strong>
-                </div>
-                <div className="p-3 bg-slate-900/60 rounded-lg border border-slate-800/80">
-                  <span className="block text-[11px] text-slate-400 font-medium mb-1">Workers Compensation</span>
-                  <strong
-                    className={`text-xs flex items-center gap-1 ${
-                      ext.has_workers_comp ? 'text-emerald-400' : 'text-slate-400'
-                    }`}
-                  >
-                    {ext.has_workers_comp ? (
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                    ) : (
-                      <X className="w-3.5 h-3.5" />
-                    )}
-                    {ext.has_workers_comp ? 'Present (Yes)' : 'Not Listed'}
-                  </strong>
-                </div>
-                <div className="p-3 bg-slate-900/60 rounded-lg border border-slate-800/80">
-                  <span className="block text-[11px] text-slate-400 font-medium mb-1">AI Confidence Score</span>
-                  <strong className="text-xs text-white font-mono">
-                    {((ext.confidence_score || 0) * 100).toFixed(1)}%
-                  </strong>
-                </div>
-                <div className="p-3 bg-slate-900/60 rounded-lg border border-slate-800/80">
-                  <span className="block text-[11px] text-slate-400 font-medium mb-1">AI Review Flag</span>
-                  <strong
-                    className={`text-xs ${
-                      ext.flagged_for_human_review ? 'text-amber-400' : 'text-emerald-400'
-                    }`}
-                  >
-                    {ext.flagged_for_human_review ? 'Flagged for Review' : 'Normal'}
-                  </strong>
-                </div>
-              </div>
-            </div>
+                </Field>
+                <Field label="Expires">
+                  <span className="font-mono">{record.gl_expiration_date || "N/A"}</span>
+                </Field>
+                <Field label="Additional insured (ADDL INSR)">
+                  <Mark yes={record.has_additional_insured} yesText="Checked" noText="Not checked" />
+                </Field>
+                <Field label="Subrogation waived (SUBR WVD)">
+                  <Mark yes={record.has_subrogation_waived} yesText="Checked" noText="Not checked" />
+                </Field>
+                <Field label="Workers’ compensation">
+                  <Mark yes={record.has_workers_comp} yesText="Listed" noText="Not listed" />
+                </Field>
+                <Field label="Confidence">
+                  <span className="font-mono">{((record.confidence_score || 0) * 100).toFixed(1)}%</span>
+                  {record.flagged_for_human_review && (
+                    <span className="ml-2 text-xs font-medium text-warn">Sent to a reviewer</span>
+                  )}
+                </Field>
+              </dl>
+            </section>
           </div>
         </div>
 
-        {/* Footer */}
-        <div className="p-4 border-t border-slate-800 bg-slate-900/50 flex justify-end">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-semibold text-sm transition-colors cursor-pointer"
-          >
+        <div className="flex justify-end border-t border-line bg-surface px-5 py-3">
+          <button type="button" onClick={onClose} className={btnSecondary}>
             Close
           </button>
         </div>
       </div>
     </div>
   );
-};
+}

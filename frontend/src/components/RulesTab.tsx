@@ -1,58 +1,62 @@
-import React from 'react';
-import { Sliders, Shield, Cpu, Clock, CheckCircle2 } from 'lucide-react';
+import { RulesForm, DEFAULT_RULES, type Rules } from "./RulesForm";
+import { btnSecondary, panel } from "../ui";
 
-export const RulesTab: React.FC = () => {
+interface RulesTabProps {
+  rules: Rules;
+  setRules: (r: Rules) => void;
+}
+
+const OUTCOMES = [
+  {
+    name: "Compliant",
+    tone: "text-pass",
+    text: "The certificate passed our checks, the general liability limit meets your minimum, and every endorsement you require is present.",
+  },
+  {
+    name: "Needs review",
+    tone: "text-warn",
+    text: "A limit or endorsement does not meet your rules, or the checks failed, but a general liability limit was found. A person should look at it.",
+  },
+  {
+    name: "Non-compliant",
+    tone: "text-fail",
+    text: "No general liability limit was found and the checks failed.",
+  },
+];
+
+export function RulesTab({ rules, setRules }: RulesTabProps) {
   return (
-    <div className="space-y-6">
-      <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-8 max-w-4xl">
-        <div className="flex items-center gap-3 mb-4">
-          <div className="w-12 h-12 rounded-xl bg-blue-500/10 text-blue-400 flex items-center justify-center border border-blue-500/20">
-            <Sliders className="w-6 h-6" />
-          </div>
-          <div>
-            <h2 className="text-lg font-bold text-white tracking-tight">Compliance Policy Configuration</h2>
-            <p className="text-xs text-slate-400">Configure default validation rules applied across all incoming Certificates of Insurance.</p>
-          </div>
-        </div>
+    <div className="space-y-8">
+      <div className="max-w-2xl">
+        <h1 className="font-display text-3xl font-semibold tracking-tight">Compliance rules</h1>
+        <p className="mt-2 text-muted">
+          Set your minimums once. They apply to every certificate you check in the workbench.
+        </p>
+      </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mt-6">
-          <div className="p-5 bg-slate-950/60 border border-slate-800 rounded-xl space-y-2">
-            <div className="flex items-center gap-2 text-blue-400 font-semibold text-sm">
-              <Clock className="w-4 h-4" /> Expiration Window
-            </div>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              Certificates expiring within 30 days generate an active warning notification in the audit ledger and block auto-approval.
-            </p>
+      <div className="grid gap-8 lg:grid-cols-[minmax(0,26rem)_1fr]">
+        <section className={`${panel} p-6`} aria-labelledby="rules-h">
+          <div className="mb-5 flex items-center justify-between gap-3">
+            <h2 id="rules-h" className="font-display text-lg font-semibold">Your minimums</h2>
+            <button type="button" onClick={() => setRules(DEFAULT_RULES)} className={`${btnSecondary} !px-3 !py-1.5`}>
+              Reset
+            </button>
           </div>
+          <RulesForm rules={rules} setRules={setRules} />
+        </section>
 
-          <div className="p-5 bg-slate-950/60 border border-slate-800 rounded-xl space-y-2">
-            <div className="flex items-center gap-2 text-blue-400 font-semibold text-sm">
-              <Cpu className="w-4 h-4" /> OCR Vision Precision
-            </div>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              Powered by Gemini 3.8 Flash with 0.0 temperature for deterministic JSON extraction of tiny legal checkboxes and limits.
-            </p>
-          </div>
-
-          <div className="p-5 bg-slate-950/60 border border-slate-800 rounded-xl space-y-2">
-            <div className="flex items-center gap-2 text-blue-400 font-semibold text-sm">
-              <Shield className="w-4 h-4" /> Mandatory Endorsements
-            </div>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              Ensures ADDL INSR (Additional Insured) and SUBR WVD (Subrogation Waived) checkboxes are legally verified by AI vision.
-            </p>
-          </div>
-
-          <div className="p-5 bg-slate-950/60 border border-slate-800 rounded-xl space-y-2">
-            <div className="flex items-center gap-2 text-blue-400 font-semibold text-sm">
-              <CheckCircle2 className="w-4 h-4" /> Automated Compliance
-            </div>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              Instant rule evaluation engine flags non-compliant limit amounts against contract requirements automatically.
-            </p>
-          </div>
-        </div>
+        <section aria-labelledby="outcomes-h">
+          <h2 id="outcomes-h" className="font-display text-lg font-semibold">How a result is decided</h2>
+          <dl className="mt-4 divide-y divide-line border-y border-line">
+            {OUTCOMES.map((o) => (
+              <div key={o.name} className="grid gap-1 py-4 sm:grid-cols-[9rem_1fr] sm:gap-6">
+                <dt className={`font-semibold ${o.tone}`}>{o.name}</dt>
+                <dd className="text-sm text-muted">{o.text}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
       </div>
     </div>
   );
-};
+}
